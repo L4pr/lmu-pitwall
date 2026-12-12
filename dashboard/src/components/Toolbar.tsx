@@ -6,6 +6,8 @@ import { WIDGET_REGISTRY } from './widgetRegistry'
 import { colors, fonts } from '../styles/theme'
 import { bridgeHttpBase } from '../utils/bridge'
 
+const CAR_DASH = '__car_dash__'
+
 function NetworkBadge() {
   const wsHost = useSettingsStore((s) => s.wsHost)
   const wsPort = useSettingsStore((s) => s.wsPort)
@@ -102,6 +104,7 @@ export default function Toolbar({ onOpenSettings, onOpenResults, onOpenFuel, onO
 }) {
   const { activePreset, locked, setPreset, resetToDefault, toggleLock, addWidget } = useLayoutStore()
   const fullscreen = useSettingsStore((s) => s.fullscreen)
+  const updateSettings = useSettingsStore((s) => s.update)
 
   const toggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
@@ -142,7 +145,11 @@ export default function Toolbar({ onOpenSettings, onOpenResults, onOpenFuel, onO
       {/* Preset selector */}
       <select
         value={activePreset}
-        onChange={(e) => setPreset(e.target.value)}
+        onChange={(e) => {
+          // "Car Dash" is a separate full-screen view, chosen per device.
+          if (e.target.value === CAR_DASH) updateSettings({ viewMode: 'cardash' })
+          else setPreset(e.target.value)
+        }}
         style={{
           background: colors.bgWidget,
           border: `1px solid ${colors.border}`,
@@ -157,6 +164,7 @@ export default function Toolbar({ onOpenSettings, onOpenResults, onOpenFuel, onO
         {Object.keys(LAYOUT_PRESETS).map((name) => (
           <option key={name} value={name}>{name}</option>
         ))}
+        <option value={CAR_DASH}>Car Dash (full screen)</option>
       </select>
 
       {/* Reset */}

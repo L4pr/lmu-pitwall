@@ -10,6 +10,7 @@ import RaceEngineerPage from './features/race-engineer/RaceEngineerPage'
 import { engineerService } from './features/race-engineer/audio/AudioEngineerService'
 import { useEngineerSettingsStore } from './features/race-engineer/state/engineerSettings'
 import { useSettingsStore } from './stores/settingsStore'
+import CarDash from './components/CarDash'
 
 export default function App() {
   useWebSocket()
@@ -18,6 +19,7 @@ export default function App() {
   const [fuelOpen, setFuelOpen] = useState(false)
   const [engineerOpen, setEngineerOpen] = useState(false)
   const updateSettings = useSettingsStore((s) => s.update)
+  const viewMode = useSettingsStore((s) => s.viewMode)
 
   // Initialize global audio service and sync persisted settings
   useEffect(() => {
@@ -61,6 +63,10 @@ export default function App() {
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
   }, [])
+
+  if (viewMode === 'cardash') {
+    return <CarDash onExit={() => updateSettings({ viewMode: 'widgets' })} />
+  }
 
   return (
     <div style={{

@@ -184,6 +184,9 @@ fn build_telemetry_update(
         ve_history,
         ve_available,
         heading_deg,
+        headlights:  veh.mHeadlights != 0,
+        // LMU's own flag, from the same block as mTCActive / mABSActive.
+        pit_limiter: veh.mSpeedLimiterActive != 0,
     })
 }
 

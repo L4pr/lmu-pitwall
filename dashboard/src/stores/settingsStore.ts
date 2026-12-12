@@ -17,6 +17,7 @@ export type BattleMode = 'battle' | 'relative'
 export type BattleValueMode = 'absolute' | 'delta'  // 'delta' = sectors/laps shown relative to player
 export type StandingsClassFilter = 'all' | 'own'    // 'own' = only cars in the player's class
 export type StandingsGapMode = 'overall' | 'class'  // gap reference: overall leader or class leader
+export type ViewMode = 'widgets' | 'cardash'        // per device: widget grid or the full-screen car dash
 
 const POST_RACE_SORT_COLS: PostRaceSortCol[] = ['date', 'track', 'event', 'type', 'version', 'drivers', 'laps']
 
@@ -34,6 +35,9 @@ export interface SettingsState {
   fpsLimit: FpsLimit
   inputChartFps: InputChartFps
   fullscreen: boolean
+  // Stored per browser and left out of export/import, so a tablet can show the
+  // car dash while the PC keeps the widget grid.
+  viewMode: ViewMode
   // Time Widget
   timeWidgetShowComputerTime: boolean
   timeWidgetClockFormat: ClockFormat
@@ -97,6 +101,7 @@ export const SETTINGS_DEFAULTS: SettingsState = {
   fpsLimit: 0,
   inputChartFps: 60,
   fullscreen: false,
+  viewMode: 'widgets',
   // Time Widget
   timeWidgetShowComputerTime: true,
   timeWidgetClockFormat: '24h',

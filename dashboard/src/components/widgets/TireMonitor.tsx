@@ -3,15 +3,8 @@ import { useTelemetryStore } from '../../stores/telemetryStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { colors, fonts } from '../../styles/theme'
 import type { TireData } from '../../types/telemetry'
+import { tempColorC, brakeColorC } from '../../utils/tireColors'
 
-// Color thresholds in °C — applied on the raw °C value before display conversion
-function tempColorC(tempC: number): string {
-  if (tempC <= 0) return '#333'
-  if (tempC < 60)  return '#3b82f6'  // cold
-  if (tempC < 80)  return '#22c55e'  // optimal
-  if (tempC < 100) return '#facc15'  // warm
-  return '#ef4444'                   // hot
-}
 
 function wearColor(pct: number): string {
   if (pct >= 70) return '#22c55e'
@@ -20,13 +13,6 @@ function wearColor(pct: number): string {
   return '#ef4444'
 }
 
-// Brake temp color thresholds always in °C regardless of display unit
-function brakeColorC(tempC: number): string {
-  if (tempC < 200) return '#3b82f6'  // cold
-  if (tempC < 600) return '#22c55e'  // optimal
-  if (tempC < 800) return '#facc15'  // hot
-  return '#ef4444'                   // critical
-}
 
 // ---------------------------------------------------------------------------
 // WearDonut — SVG donut chart showing remaining tire material

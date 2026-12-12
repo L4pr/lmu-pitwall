@@ -185,6 +185,12 @@ pub enum ServerMessage {
         ve_available: Option<bool>,
         /// World heading in degrees, 0 = North, clockwise positive (derived from mOri[2]).
         heading_deg: f64,
+        /// Headlights on.
+        #[serde(default)]
+        headlights: bool,
+        /// Pit speed limiter engaged.
+        #[serde(default)]
+        pit_limiter: bool,
     },
 
     /// Medium frequency: ~5Hz

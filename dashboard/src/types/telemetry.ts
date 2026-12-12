@@ -166,6 +166,8 @@ export interface TelemetryUpdate {
   ve_history: number[] | null     // per-lap VE values from REST API (0–1 each); null = unavailable
   ve_available: boolean | null    // true if car supports VE; null = not yet determined
   heading_deg: number             // world heading in degrees, 0=N, clockwise (from mOri[2])
+  headlights?: boolean            // headlights on
+  pit_limiter?: boolean           // pit speed limiter engaged
 }
 
 export interface ScoringUpdate {
