@@ -266,6 +266,8 @@ pub enum ServerMessage {
         aero_damage: f64,            // aero body damage 0.0–1.0; -1.0 = unavailable
         brake_wear: [f64; 4],        // FL, FR, RL, RR brake wear 0.0–1.0; -1.0 = unavailable
         suspension_damage: [f64; 4], // FL, FR, RL, RR suspension damage 0.0–1.0; -1.0 = unavailable
+        expected_fuel_per_lap: f64,  // LMU's own estimate, litres per lap; -1.0 = unavailable
+        expected_ve_per_lap: f64,    // LMU's own estimate, energy per lap 0.0–1.0; -1.0 = unavailable
         // --- Race flags (from scoring + rules buffers) ---
         yellow_flag_state: i32, // rF2 enum: -1=no scoring, 0=none, 1=pending, 2=pits closed, 3=pit lead lap, 4=pits open, 5=last lap, 6=resume, 7=race halt
         sector_flags: [i32; 3], // local yellow per sector (S1, S2, S3): 0=clear, >0=yellow

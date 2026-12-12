@@ -34,9 +34,11 @@ export default function FuelManager() {
   const fuelCapacity     = useTelemetryStore((s) => s.telemetry.fuel_capacity)
   const fuelPct          = useTelemetryStore((s) => s.telemetry.fuel_pct)
   const spectating       = useTelemetryStore((s) => s.scoring.spectating)
-  const avgConsumption   = useTelemetryStore((s) => s.telemetry.fuel_avg_consumption)
+  const measuredConsumption = useTelemetryStore((s) => s.telemetry.fuel_avg_consumption)
   const sampleCount      = useTelemetryStore((s) => s.telemetry.fuel_avg_sample_count)
-  const lapsRemaining    = useTelemetryStore((s) => s.telemetry.fuel_laps_remaining)
+  const measuredLapsRemaining = useTelemetryStore((s) => s.telemetry.fuel_laps_remaining)
+  const lmuFuelPerLap    = useTelemetryStore((s) => s.vehicleStatus.expected_fuel_per_lap)
+  const lmuVePerLap      = useTelemetryStore((s) => s.vehicleStatus.expected_ve_per_lap)
   const stintNumber      = useTelemetryStore((s) => s.telemetry.fuel_stint_number)
   const pitDetected      = useTelemetryStore((s) => s.telemetry.fuel_pit_detected)
   const avgLapTimeFromBridge = useTelemetryStore((s) => s.telemetry.fuel_avg_lap_time)
@@ -58,7 +60,12 @@ export default function FuelManager() {
   const unit     = fuelUnitLabel()
   const decimals = unit === 'gal' ? 2 : 1
 
-  const hasData = sampleCount > 0
+  // Measured usage needs a full flying lap (the out-lap is skipped). Until
+  // then, use LMU's own per-lap estimate so the widget isn't empty.
+  const hasMeasured = sampleCount > 0 && measuredConsumption > 0
+  const fuelFromLmu = !hasMeasured && lmuFuelPerLap > 0
+  const avgConsumption = hasMeasured ? measuredConsumption : fuelFromLmu ? lmuFuelPerLap : 0
+  const hasData = hasMeasured || fuelFromLmu
 
   // While a teammate drives, LMU may send no fuel for the car (zeros). Show
   // "—" then, rather than an empty tank and a false PIT NOW.
@@ -80,7 +87,9 @@ export default function FuelManager() {
   // --- VE data ---
   const veHistLen    = veHistory?.length ?? 0
   const lastKnownVe  = veHistory && veHistory.length > 0 ? veHistory[veHistory.length - 1] : null
-  const veConsPerLap = veHistory ? veConsumptionPerLap(veHistory) : null
+  const measuredVePerLap = veHistory ? veConsumptionPerLap(veHistory) : null
+  const veFromLmu    = measuredVePerLap === null && lmuVePerLap > 0
+  const veConsPerLap = measuredVePerLap ?? (veFromLmu ? lmuVePerLap : null)
 
   // --- Remaining session time (ground truth) ---
   const remainingSec = sessionMinutes > 0
@@ -119,11 +128,14 @@ export default function FuelManager() {
     latchRef.current = { histLen: 0, refuelPct: null, extraStops: 0, remLaps: null }
   }
 
-  const canCalcVe = lastKnownVe !== null && veConsPerLap !== null
-    && sessionMinutes > 0 && isValidLapTime(avgLapTime)
+  // Works for timed and lap-based races alike (totalLapsNeeded covers both).
+  // With LMU's estimate there is no history yet: recompute on every render
+  // (the refuel box is latched per lap further down anyway).
+  const canCalcVe = (lastKnownVe !== null || veFromLmu) && veConsPerLap !== null
+    && totalLapsNeeded !== null
 
-  if (canCalcVe && veHistLen > 0 && veHistLen !== latchRef.current.histLen) {
-    const remLaps    = totalLapsNeeded ?? (Math.ceil(remainingSec / avgLapTime) + 1 + lapReserve)
+  if (canCalcVe && (veHistLen === 0 || veHistLen !== latchRef.current.histLen)) {
+    const remLaps    = totalLapsNeeded!
     const neededVe   = remLaps * veConsPerLap!
     const extraStops = Math.max(0, Math.ceil(neededVe) - 1)
     latchRef.current = {
@@ -152,6 +164,7 @@ export default function FuelManager() {
     : 0
 
   // --- Remaining row ---
+  const lapsRemaining = hasMeasured ? measuredLapsRemaining : fuelFromLmu ? fuel / lmuFuelPerLap : NaN
   const fuelLapsLeft = (!fuelHidden && hasData && isFinite(lapsRemaining)) ? lapsRemaining : null
 
   // veLapsLeft = 0 when virtualEnergy = 0 → correctly triggers PIT NOW via effectiveLapsLeft
@@ -422,7 +435,7 @@ export default function FuelManager() {
           </div>
           {veConsPerLap !== null && (
             <span style={{ fontFamily: fonts.body, fontSize: 11, color: '#555', whiteSpace: 'nowrap' }}>
-              ø{(veConsPerLap * 100).toFixed(1)}%/lap
+              ø{(veConsPerLap * 100).toFixed(1)}%/lap{veFromLmu ? ' (LMU est.)' : ''}
             </span>
           )}
         </div>

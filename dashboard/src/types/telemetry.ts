@@ -237,6 +237,8 @@ export interface VehicleStatusUpdate {
   aero_damage: number                                  // 0.0–1.0
   brake_wear: [number, number, number, number]         // FL, FR, RL, RR 0.0–1.0
   suspension_damage: [number, number, number, number]  // FL, FR, RL, RR 0.0–1.0
+  expected_fuel_per_lap: number  // LMU's own estimate, litres per lap; -1 = unavailable
+  expected_ve_per_lap: number    // LMU's own estimate, energy per lap 0.0–1.0; -1 = unavailable
   // Race flags (from scoring + rules)
   yellow_flag_state: number  // -1=no scoring, 0=none, 1=pending, 2=pits closed, 3=pit lead lap, 4=pits open, 5=last lap, 6=resume, 7=race halt
   sector_flags: [number, number, number]  // S1, S2, S3 local yellow

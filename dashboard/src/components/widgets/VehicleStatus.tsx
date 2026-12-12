@@ -186,16 +186,17 @@ function CarDiagram({ dentSeverity, aeroPct, lastImpact, overheating, anyDetache
 // WheelBarsPanel — 4 wheels with float percentages
 // ---------------------------------------------------------------------------
 
-function WheelBarsPanel({ title, values }: { title: string; values: number[] }) {
+function WheelBarsPanel({ title, values, summary = 'avg' }: { title: string; values: number[]; summary?: 'avg' | 'worst' }) {
   const available = values.some(v => v >= 0)
   if (!available) return null
 
   const valid = values.filter(v => v >= 0)
   const avgPct = Math.round(valid.reduce((s, v) => s + v, 0) / valid.length * 100)
+  const worstPct = Math.round(Math.max(...valid) * 100)
 
   return (
     <div>
-      <SectionTitle label={title} value={`avg ${avgPct}%`} />
+      <SectionTitle label={title} value={summary === 'worst' ? `worst ${worstPct}%` : `avg ${avgPct}%`} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         {WHEEL_LABELS.map((lbl, i) => {
           const val = values[i]
@@ -256,6 +257,17 @@ function SectionAvgRow({ title, values }: { title: string; values: number[] }) {
   if (valid.length === 0) return null
   const avgPct = Math.round(valid.reduce((s, v) => s + v, 0) / valid.length * 100)
   return <BarRow label={title} pct={avgPct} labelWidth={52} />
+}
+
+/** Worst wheel as one bar: one broken corner (e.g. FR 62 %) must not be
+ *  averaged down to 15 % across four wheels. */
+function SectionWorstRow({ title, values }: { title: string; values: number[] }) {
+  const valid = values.filter(v => v >= 0)
+  if (valid.length === 0) return null
+  const worst = valid.indexOf(Math.max(...valid))
+  const corner = ['FL', 'FR', 'RL', 'RR'][values.indexOf(valid[worst])] ?? ''
+  const pct = Math.round(valid[worst] * 100)
+  return <BarRow label={pct > 0 ? `${title} ${corner}` : title} pct={pct} labelWidth={52} />
 }
 
 // ---------------------------------------------------------------------------
@@ -321,6 +333,9 @@ export default function VehicleStatus() {
             <CompactStats brakeWear={Array.from(vs.brake_wear)} />
           </>
         )}
+        {vs.suspension_damage.some(v => v > 0.005) && (
+          <SectionWorstRow title="Susp" values={Array.from(vs.suspension_damage)} />
+        )}
         {tireAlerts}
       </>
     )
@@ -334,7 +349,7 @@ export default function VehicleStatus() {
             <SectionTitle label="Averages" />
             <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
               {hasBrakeData && <SectionAvgRow title="Brakes" values={Array.from(vs.brake_wear)} />}
-              {hasSuspData && <SectionAvgRow title="Susp" values={Array.from(vs.suspension_damage)} />}
+              {hasSuspData && <SectionWorstRow title="Susp" values={Array.from(vs.suspension_damage)} />}
             </div>
           </>
         )}
@@ -354,7 +369,7 @@ export default function VehicleStatus() {
         {hasSuspData && (
           <>
             <Divider />
-            <WheelBarsPanel title="Suspension" values={Array.from(vs.suspension_damage)} />
+            <WheelBarsPanel title="Suspension" values={Array.from(vs.suspension_damage)} summary="worst" />
           </>
         )}
         {tireAlerts}

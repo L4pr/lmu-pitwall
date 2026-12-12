@@ -503,6 +503,8 @@ fn build_vehicle_status(
         aero_damage: wearables.aero_damage,
         brake_wear: wearables.brake_wear,
         suspension_damage: wearables.suspension_damage,
+        expected_fuel_per_lap: wearables.expected_fuel_per_lap,
+        expected_ve_per_lap: wearables.expected_ve_per_lap,
         yellow_flag_state,
         sector_flags,
         start_light,

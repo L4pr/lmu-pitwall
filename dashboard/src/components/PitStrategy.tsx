@@ -29,29 +29,41 @@ function useStrategy() {
   const scoring = useTelemetryStore((s) => s.scoring)
   const session = useTelemetryStore((s) => s.session)
   const virtualEnergy = useTelemetryStore((s) => s.electronics.virtual_energy)
+  const lmuFuelPerLap = useTelemetryStore((s) => s.vehicleStatus.expected_fuel_per_lap)
+  const lmuVePerLap = useTelemetryStore((s) => s.vehicleStatus.expected_ve_per_lap)
   const lapReserve = useSettingsStore((s) => s.lapReserve)
+  const historicalBest = useTelemetryStore((s) => s.session.historical_best_lap)
+  const useHistorical = useSettingsStore((s) => s.useHistoricalBestLap)
 
   const me = scoring.vehicles.find((v) => v.id === scoring.player_vehicle_id) ?? null
   const avgLapTime = isValidLapTime(t.fuel_avg_lap_time) ? t.fuel_avg_lap_time
     : isValidLapTime(me?.last_lap_time ?? 0) ? me!.last_lap_time
     : isValidLapTime(me?.best_lap_time ?? 0) ? me!.best_lap_time
+    : useHistorical && isValidLapTime(historicalBest ?? 0) ? historicalBest!
     : 0
   const isVe = t.ve_available === true || (t.ve_available === null && t.ve_history !== null)
   const remainingSec = session.session_minutes > 0
     ? Math.max(0, session.session_minutes * 60 - scoring.session_time) : 0
 
+  // Measured usage needs a full flying lap; until then use LMU's own estimate.
+  const measuredVe = t.ve_history ? veConsumptionPerLap(t.ve_history) : null
+  const fuelPerLap = t.fuel_avg_consumption > 0 ? t.fuel_avg_consumption : Math.max(0, lmuFuelPerLap)
+  const vePerLap = measuredVe ?? (lmuVePerLap > 0 ? lmuVePerLap : null)
+  const usingLmuEstimate = (t.fuel_avg_consumption <= 0 && lmuFuelPerLap > 0)
+    || (isVe && measuredVe === null && lmuVePerLap > 0)
+
   const strategy = computeStrategy({
     fuel: t.fuel,
     fuelCapacity: t.fuel_capacity,
-    fuelPerLap: t.fuel_avg_consumption,
+    fuelPerLap,
     avgLapTime,
     sessionLaps: session.session_laps,
     laps: me?.total_laps ?? 0,
     remainingSec,
     lapReserve,
-    energy: isVe ? { level: virtualEnergy, perLap: t.ve_history ? veConsumptionPerLap(t.ve_history) : null } : null,
+    energy: isVe ? { level: virtualEnergy, perLap: vePerLap } : null,
   })
-  return { strategy, isVe, currentLap: me?.total_laps ?? 0 }
+  return { strategy, isVe, currentLap: me?.total_laps ?? 0, usingLmuEstimate }
 }
 
 // ── Small building blocks ────────────────────────────────────────────────────
@@ -132,13 +144,14 @@ function StopColumn({ label, plan, isVe, fuelText }: {
 }
 
 function FinishCard() {
-  const { strategy, isVe, currentLap } = useStrategy()
+  const { strategy, isVe, currentLap, usingLmuEstimate } = useStrategy()
   const toDisplayFuel = useSettingsStore((s) => s.toDisplayFuel)
   const unit = useSettingsStore((s) => s.fuelUnitLabel)()
   const fuelText = (l: number) => `${toDisplayFuel(l).toFixed(unit === 'gal' ? 2 : 1)} ${unit}`
 
   return (
-    <Card title="To the finish">
+    <Card title="To the finish" right={usingLmuEstimate && strategy.lapsOnTank !== null
+      ? <Small>LMU&apos;s usage estimate until you complete a flying lap</Small> : undefined}>
       <div style={{ display: 'flex', gap: 24, marginBottom: 16 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <Small>Laps to go</Small>
@@ -164,7 +177,11 @@ function FinishCard() {
           )}
         </div>
       ) : (
-        <Small>Needs a lap or two of data first.</Small>
+        <Small>
+          {strategy.lapsOnTank !== null && strategy.lapsToFinish === null
+            ? 'Laps to go needs one timed lap first.'
+            : 'Needs a lap or two of data first.'}
+        </Small>
       )}
     </Card>
   )

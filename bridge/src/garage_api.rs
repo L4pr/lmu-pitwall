@@ -4,6 +4,7 @@
 //!   GET http://127.0.0.1:6397/rest/strategy/usage
 //!   GET http://127.0.0.1:6397/rest/garage/UIScreen/RepairAndRefuel
 //!   GET http://127.0.0.1:6397/rest/sessions/weather
+//!   GET http://127.0.0.1:6397/rest/garage/UIScreen/TireManagement (expected usage per lap)
 //!
 //! On non-Windows builds these always return `None` — the API is only
 //! available when LMU is running on Windows.
@@ -11,6 +12,7 @@
 const STRATEGY_USAGE_URL: &str = "http://127.0.0.1:6397/rest/strategy/usage";
 const REPAIR_AND_REFUEL_URL: &str = "http://127.0.0.1:6397/rest/garage/UIScreen/RepairAndRefuel";
 const WEATHER_FORECAST_URL: &str = "http://127.0.0.1:6397/rest/sessions/weather";
+const TIRE_MANAGEMENT_URL: &str = "http://127.0.0.1:6397/rest/garage/UIScreen/TireManagement";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -29,12 +31,33 @@ pub struct WearablesSnapshot {
     pub brake_wear: [f64; 4],
     /// Suspension damage per wheel: [FL, FR, RL, RR] (0.0–1.0).
     pub suspension_damage: [f64; 4],
+    /// LMU's own fuel use per lap in litres (TireManagement.expectedUsage); -1.0 = unavailable.
+    pub expected_fuel_per_lap: f64,
+    /// LMU's own virtual energy use per lap, 0.0–1.0 of the tank; -1.0 = unavailable.
+    pub expected_ve_per_lap: f64,
 }
 
 impl Default for WearablesSnapshot {
     fn default() -> Self {
-        Self { aero_damage: -1.0, brake_wear: [-1.0; 4], suspension_damage: [-1.0; 4] }
+        Self {
+            aero_damage: -1.0, brake_wear: [-1.0; 4], suspension_damage: [-1.0; 4],
+            expected_fuel_per_lap: -1.0, expected_ve_per_lap: -1.0,
+        }
     }
+}
+
+/// LMU's per-lap usage estimate from a TireManagement response:
+/// `expectedUsage.fuelConsumption` (litres) and
+/// `expectedUsage.virtualEnergyFractionPerLap` (0–1). -1.0 for a missing or
+/// implausible value.
+pub fn expected_usage_from_json(json: &serde_json::Value) -> (f64, f64) {
+    let u = json.get("expectedUsage");
+    let num = |key: &str, max: f64| {
+        u.and_then(|u| u.get(key)).and_then(|v| v.as_f64())
+            .filter(|v| *v > 0.0 && *v < max)
+            .unwrap_or(-1.0)
+    };
+    (num("fuelConsumption", 50.0), num("virtualEnergyFractionPerLap", 1.0))
 }
 
 // ---------------------------------------------------------------------------
@@ -69,7 +92,7 @@ pub fn fetch_weather_forecast(session: i32) -> Option<Vec<WeatherForecastNode>> 
 
 #[cfg(target_os = "windows")]
 mod imp {
-    use super::{STRATEGY_USAGE_URL, REPAIR_AND_REFUEL_URL, WEATHER_FORECAST_URL, WearablesSnapshot, WeatherForecastNode};
+    use super::{STRATEGY_USAGE_URL, REPAIR_AND_REFUEL_URL, WEATHER_FORECAST_URL, TIRE_MANAGEMENT_URL, WearablesSnapshot, WeatherForecastNode};
 
     pub fn fetch_strategy_ve(player_name: &str) -> Option<Vec<f64>> {
         let response = ureq::get(STRATEGY_USAGE_URL)
@@ -134,7 +157,23 @@ mod imp {
             aero_damage, brake_wear, suspension_damage
         );
 
-        Some(WearablesSnapshot { aero_damage, brake_wear, suspension_damage })
+        let (expected_fuel_per_lap, expected_ve_per_lap) = fetch_expected_usage();
+        Some(WearablesSnapshot {
+            aero_damage, brake_wear, suspension_damage, expected_fuel_per_lap, expected_ve_per_lap,
+        })
+    }
+
+    /// LMU's own per-lap fuel and energy estimate, available from the first
+    /// lap, before the bridge has measured any laps itself.
+    fn fetch_expected_usage() -> (f64, f64) {
+        ureq::get(TIRE_MANAGEMENT_URL)
+            .timeout(std::time::Duration::from_secs(2))
+            .call()
+            .map_err(|e| tracing::debug!("TireManagement API unavailable: {}", e))
+            .ok()
+            .and_then(|r| r.into_json::<serde_json::Value>().ok())
+            .map(|j| super::expected_usage_from_json(&j))
+            .unwrap_or((-1.0, -1.0))
     }
 
     fn parse_wheel_array(val: Option<&serde_json::Value>) -> [f64; 4] {
@@ -248,5 +287,24 @@ mod imp {
 
     pub fn fetch_weather_forecast(_session: i32) -> Option<Vec<WeatherForecastNode>> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::expected_usage_from_json;
+    use serde_json::json;
+
+    #[test]
+    fn expected_usage_reads_lmu_keys() {
+        let j = json!({ "expectedUsage": { "fuelConsumption": 2.5244, "virtualEnergyFractionPerLap": 0.0234 } });
+        assert_eq!(expected_usage_from_json(&j), (2.5244, 0.0234));
+    }
+
+    #[test]
+    fn expected_usage_is_unavailable_when_missing_or_zero() {
+        assert_eq!(expected_usage_from_json(&json!({})), (-1.0, -1.0));
+        let j = json!({ "expectedUsage": { "fuelConsumption": 0.0, "virtualEnergyFractionPerLap": 3.0 } });
+        assert_eq!(expected_usage_from_json(&j), (-1.0, -1.0));
     }
 }
