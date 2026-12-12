@@ -55,6 +55,20 @@ telemetry row is missing, zeroed, or more than 150 m from where scoring puts it
 falls back to the scoring position for that field; consumers cannot tell which
 source a given car used, and do not need to — the two are the same quantity.
 
+`player_vehicle_id` is the car the dashboard shows: yours while you drive, and
+during an endurance driver swap the car you last drove (your team's car), found
+by slot ID or, if that changed, by a vehicle name only one car carries; `-1` =
+none, never a random car. `spectating` (bool) is `true` while that car is driven
+by someone else; LMU may then send zeros for its fuel and tyre wear, which the
+widgets show as "—".
+
+`car_pick_allowed` (bool) is `true` while the bridge doesn't know your car (you
+haven't driven yet, or the car you drove left the session). A dashboard may then
+send `{"command":"focus_select_car","id":<mID>}` (`-1` = none) to follow that
+car; the Standings widget does this on a row click. The pick is shared by all
+dashboards and only fills the gap: the moment you drive, your own car wins and
+the pick is dropped for good.
+
 ### `SessionInfo` (~1Hz)
 
 Track info, weather, session type/duration.

@@ -92,7 +92,7 @@ function BrakeBar({ tempC }: { tempC: number }) {
 
 type CellSize = 'tiny' | 'normal'
 
-function TireCell({ label, tire, size, mirror = false }: { label: string; tire: TireData; size: CellSize; mirror?: boolean }) {
+function TireCell({ label, tire, size, mirror = false, wearHidden = false }: { label: string; tire: TireData; size: CellSize; mirror?: boolean; wearHidden?: boolean }) {
   const toDisplayTemp     = useSettingsStore((s) => s.toDisplayTemp)
   const tempUnitLabel     = useSettingsStore((s) => s.tempUnitLabel)
   const toDisplayPressure = useSettingsStore((s) => s.toDisplayPressure)
@@ -129,7 +129,7 @@ function TireCell({ label, tire, size, mirror = false }: { label: string; tire: 
             <div key={i} style={{ flex: 1, background: tempColorC(t), borderRadius: 2, opacity: 0.85 }} />
           ))}
         </div>
-        <span style={txt(15, wearCol)}>W:{wearPct}%</span>
+        <span style={txt(15, wearHidden ? colors.textMuted : wearCol)}>W:{wearHidden ? '—' : `${wearPct}%`}</span>
         <span style={txt(15, brakeCol)}>
           B:{hasData ? `${Math.round(brakeTempDisplay)}${tempUnitLabel()}` : '--'}
         </span>
@@ -173,8 +173,8 @@ function TireCell({ label, tire, size, mirror = false }: { label: string; tire: 
 
           {/* Wear row */}
           <div style={{ display: 'flex', gap: 3, alignItems: 'center' }}>
-            <WearDonut pct={wearPct} />
-            <span style={txt(15, wearCol)}>{wearPct}%</span>
+            {!wearHidden && <WearDonut pct={wearPct} />}
+            <span style={txt(15, wearHidden ? colors.textMuted : wearCol)}>{wearHidden ? '—' : `${wearPct}%`}</span>
           </div>
 
           {/* Brake row */}
@@ -197,6 +197,7 @@ function TireCell({ label, tire, size, mirror = false }: { label: string; tire: 
 
 export default function TireMonitor() {
   const tires        = useTelemetryStore((s) => s.telemetry.tires)
+  const spectating   = useTelemetryStore((s) => s.scoring.spectating)
   const gameConnected  = useTelemetryStore((s) => s.connection.game_connected)
   const telemetryValid = useTelemetryStore((s) => s.connection.telemetry_valid)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -220,6 +221,9 @@ export default function TireMonitor() {
 
   const defaultTire: TireData = { temp_inner: 0, temp_mid: 0, temp_outer: 0, carcass_temp: 0, pressure: 0, wear: 0, brake_temp: 0 }
   const [fl, fr, rl, rr] = tires ?? [defaultTire, defaultTire, defaultTire, defaultTire]
+  // While a teammate drives, LMU may send no wear for the car: all zeros would
+  // read as four destroyed tyres, so show "—" instead.
+  const wearHidden = spectating && [fl, fr, rl, rr].every((t) => t.wear === 0)
 
   const gap     = size === 'tiny' ? 6 : 8
   const cellGap = size === 'tiny' ? '4px 8px' : '6px 14px'
@@ -241,10 +245,10 @@ export default function TireMonitor() {
         opacity: unreliable ? 0.3 : 1,
         filter: unreliable ? 'grayscale(1)' : undefined,
       }}>
-        <TireCell label="FL" tire={fl} size={size} mirror />
-        <TireCell label="FR" tire={fr} size={size} />
-        <TireCell label="RL" tire={rl} size={size} mirror />
-        <TireCell label="RR" tire={rr} size={size} />
+        <TireCell label="FL" tire={fl} size={size} mirror wearHidden={wearHidden} />
+        <TireCell label="FR" tire={fr} size={size} wearHidden={wearHidden} />
+        <TireCell label="RL" tire={rl} size={size} mirror wearHidden={wearHidden} />
+        <TireCell label="RR" tire={rr} size={size} wearHidden={wearHidden} />
       </div>
       {unreliable ? (
         <div style={{

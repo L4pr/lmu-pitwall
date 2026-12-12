@@ -7,6 +7,16 @@ import type { ServerMessage } from '../types/telemetry'
 
 export type ConnectionStatus = 'connected' | 'disconnected' | 'reconnecting'
 
+// The live telemetry socket, for the few commands sent back on it.
+let activeSocket: WebSocket | null = null
+
+/** Send a command to the bridge over the live socket; dropped while disconnected. */
+export function sendBridgeCommand(cmd: object): void {
+  if (activeSocket?.readyState === WebSocket.OPEN) {
+    activeSocket.send(JSON.stringify(cmd))
+  }
+}
+
 const BASE_DELAY_MS = 1000
 const MAX_DELAY_MS = 30_000
 const JITTER_MS = 500
@@ -30,6 +40,7 @@ export function useWebSocket() {
     const url = bridgeWsUrl()
     const ws = new WebSocket(url)
     wsRef.current = ws
+    activeSocket = ws
     ws.binaryType = 'arraybuffer'
 
     ws.onopen = () => {
@@ -62,6 +73,7 @@ export function useWebSocket() {
     ws.onclose = () => {
       if (!mountedRef.current) return
       wsRef.current = null
+      if (activeSocket === ws) activeSocket = null
       reconnectAttemptRef.current += 1
       const attempt = reconnectAttemptRef.current
 
@@ -90,6 +102,7 @@ export function useWebSocket() {
       if (wsRef.current) {
         wsRef.current.onclose = null  // prevent reconnect on unmount
         wsRef.current.close()
+        if (activeSocket === wsRef.current) activeSocket = null
       }
     }
   }, [connect])

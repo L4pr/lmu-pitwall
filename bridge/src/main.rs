@@ -5,6 +5,7 @@ mod app_config;
 mod assets;
 mod config;
 mod electronics;
+mod focus;
 mod fuel;
 mod fuel_calculator;
 mod garage_api;
@@ -29,6 +30,7 @@ use tracing::{debug, info, warn};
 
 use config::Config;
 use electronics::ElectronicsSnapshot;
+use focus::{Focus, FocusTracker};
 use fuel::{FuelSnapshot, FuelTracker};
 use lap_tracker::LapTracker;
 use protocol::messages::{ServerMessage, TireData, Vec3, VehicleScoring, WeatherData};
@@ -57,6 +59,9 @@ struct TelemetryState {
     wearables: garage_api::WearablesSnapshot,
     /// Latest weather forecast nodes from /rest/sessions/weather REST API.
     weather_forecast: Vec<garage_api::WeatherForecastNode>,
+    /// The car the dashboard shows: yours, or your team's car while a
+    /// teammate drives it. See `focus.rs`.
+    focus: Focus,
 }
 
 impl TelemetryState {
@@ -70,6 +75,7 @@ impl TelemetryState {
             ve_available: None,
             wearables: garage_api::WearablesSnapshot::default(),
             weather_forecast: Vec::new(),
+            focus: Focus::NONE,
         }
     }
 }
@@ -101,15 +107,12 @@ fn session_type_str(session: i32) -> &'static str {
 /// Extract a TelemetryUpdate for the given player slot ID (or first vehicle as fallback).
 fn build_telemetry_update(
     tel: &TelemetryFrame,
-    player_id: i32,
+    focus: Focus,
     fuel: &FuelSnapshot,
     ve_history: Option<Vec<f64>>,
     ve_available: Option<bool>,
 ) -> Option<ServerMessage> {
-    let veh = tel
-        .player()
-        .or_else(|| tel.mVehicles.iter().find(|v| v.mID == player_id))
-        .or_else(|| tel.mVehicles.first())?;
+    let veh = focus.telemetry_row(tel)?;
 
     let lv = veh.mLocalVel;
     let speed_ms = (lv.x * lv.x + lv.y * lv.y + lv.z * lv.z).sqrt();
@@ -226,10 +229,10 @@ fn position_of(scoring: rF2Vec3, telemetry: Option<rF2Vec3>) -> (f64, f64, f64) 
     (tx, ty, tz)
 }
 
-/// Build a ScoringUpdate and return the player slot ID found in scoring data.
-fn build_scoring_update(sc: &ScoringFrame, tel: Option<&TelemetryFrame>) -> (ServerMessage, i32) {
+/// Build a ScoringUpdate. `player_vehicle_id` is the focused car, which the
+/// dashboard treats as "ours" everywhere.
+fn build_scoring_update(sc: &ScoringFrame, tel: Option<&TelemetryFrame>, focus: Focus) -> ServerMessage {
     let info = &sc.mScoringInfo;
-    let mut player_id = -1i32;
 
     // Build a lookup: vehicle ID → (mVirtualEnergy, mPos) from telemetry buffer
     let tel_map: std::collections::HashMap<i32, (f32, rF2Vec3)> = tel.map(|t| {
@@ -242,9 +245,6 @@ fn build_scoring_update(sc: &ScoringFrame, tel: Option<&TelemetryFrame>) -> (Ser
     let vehicles: Vec<VehicleScoring> = sc.mVehicles
         .iter()
         .map(|v| {
-            if v.mIsPlayer != 0 {
-                player_id = v.mID;
-            }
             let entry = tel_map.get(&v.mID);
             let (pos_x, pos_y, pos_z) = position_of(v.mPos, entry.map(|(_, pos)| *pos));
             VehicleScoring {
@@ -292,9 +292,11 @@ fn build_scoring_update(sc: &ScoringFrame, tel: Option<&TelemetryFrame>) -> (Ser
         session_time:      info.mCurrentET,
         num_vehicles:      info.mNumVehicles,
         vehicles,
-        player_vehicle_id: player_id,
+        player_vehicle_id: focus.id,
+        spectating:        focus.spectating(),
+        car_pick_allowed:  focus.pickable,
     };
-    (msg, player_id)
+    msg
 }
 
 fn build_electronics_update(snap: &ElectronicsSnapshot) -> ServerMessage {
@@ -329,6 +331,7 @@ fn build_session_info(
     sc: &ScoringFrame,
     forecast: Vec<garage_api::WeatherForecastNode>,
     historical_best_lap: Option<f64>,
+    focus: Focus,
 ) -> ServerMessage {
     let info = &sc.mScoringInfo;
     // mDarkCloud is unreliable in LMU (often stuck at 0). Derive cloudiness from the
@@ -345,9 +348,7 @@ fn build_session_info(
     let (wind_speed_live, wind_rel_deg) = if horiz_speed < 0.1 {
         (None, None)
     } else {
-        let rel = sc.mVehicles
-            .iter()
-            .find(|v| v.mIsPlayer != 0)
+        let rel = focus.scoring_row(sc)
             .map(|player| {
                 // Read mOri[2] (car forward axis in world) from packed struct via ptr copy.
                 let fwd_x = unsafe { std::ptr::read_unaligned(std::ptr::addr_of!(player.mOri[2].x)) };
@@ -373,9 +374,7 @@ fn build_session_info(
             let frel = fnode
                 .and_then(|n| n.wind_direction)
                 .and_then(|dir| {
-                    sc.mVehicles
-                        .iter()
-                        .find(|v| v.mIsPlayer != 0)
+                    focus.scoring_row(sc)
                         .map(|player| {
                             let fwd_x = unsafe { std::ptr::read_unaligned(std::ptr::addr_of!(player.mOri[2].x)) };
                             let fwd_z = unsafe { std::ptr::read_unaligned(std::ptr::addr_of!(player.mOri[2].z)) };
@@ -422,17 +421,14 @@ fn build_session_info(
 fn build_vehicle_status(
     tel: Option<&TelemetryFrame>,
     sc:  Option<&ScoringFrame>,
-    player_id: i32,
+    focus: Focus,
     wearables: &garage_api::WearablesSnapshot,
 ) -> ServerMessage {
     // --- Damage from telemetry ---
     let (overheating, any_detached, dent_severity, last_impact_magnitude, last_impact_et,
          tire_flat, tire_detached) = tel
         .and_then(|t| {
-            let veh = t
-                .player()
-                .or_else(|| t.mVehicles.iter().find(|v| v.mID == player_id))
-                .or_else(|| t.mVehicles.first())?;
+            let veh = focus.telemetry_row(t)?;
             Some((
                 veh.mOverheating != 0,
                 veh.mDetached != 0,
@@ -459,9 +455,7 @@ fn build_vehicle_status(
     let (yellow_flag_state, sector_flags, start_light, game_phase, player_flag, individual_phase, player_under_yellow, player_sector) =
         sc.map(|sc| {
             let info = &sc.mScoringInfo;
-            let (pflag, iphase, punder, psector) = sc.mVehicles
-                .iter()
-                .find(|v| v.mID == player_id || v.mIsPlayer != 0)
+            let (pflag, iphase, punder, psector) = focus.scoring_row(sc)
                 .map(|v| (v.mFlag, v.mIndividualPhase, v.mUnderYellow != 0, v.mSector))
                 .unwrap_or((0, 0, false, -1));
             // NOTE: Do NOT derive yellow state from mSectorFlag alone — LMU leaves
@@ -578,6 +572,10 @@ async fn task_polling(
     // Player name for strategy/usage lookup (extracted from scoring).
     let mut last_player_name = String::new();
 
+    // Which car the dashboard follows (yours, or your team's during a swap).
+    let mut focus_tracker = FocusTracker::new();
+    let mut current_focus = Focus::NONE;
+
     // With *Settings → Gameplay → Enable Plugins* off, LMU publishes no
     // LMU_Data mapping at all (measured 2026-07-30) — indistinguishable here
     // from the game not running, so say both.
@@ -604,24 +602,29 @@ async fn task_polling(
                     None => (None, None),
                 };
 
-                // Build electronics snapshot directly from telemetry.
+                // A torn read keeps the previous focus, like the frames.
+                if let Some(ref s) = sc {
+                    current_focus = focus_tracker.update(s, focus::picked_car());
+                    // Once you drive, your own car always wins: drop the pick
+                    // so it can't come back after the next driver swap.
+                    if current_focus.own_car && focus::picked_car() >= 0 {
+                        focus::pick_car(-1);
+                    }
+                }
                 let player_id_from_sc = sc.as_ref().and_then(|s| {
                     s.player().map(|v| v.mID)
                 }).unwrap_or(-1);
 
-                let electronics = tel.as_ref().and_then(|t| {
-                    t.player()
-                        .or_else(|| t.mVehicles.iter().find(|v| v.mID == player_id_from_sc))
-                        .or_else(|| t.mVehicles.first())
-                        .map(ElectronicsSnapshot::from_telemetry)
-                }).unwrap_or_default();
+                // Build electronics snapshot directly from telemetry.
+                let electronics = tel.as_ref()
+                    .and_then(|t| current_focus.telemetry_row(t))
+                    .map(ElectronicsSnapshot::from_telemetry)
+                    .unwrap_or_default();
 
                 // Derive ve_available from telemetry.
-                let ve_available = tel.as_ref().and_then(|t| {
-                    t.player()
-                        .or_else(|| t.mVehicles.iter().find(|v| v.mID == player_id_from_sc))
-                        .map(|v| v.mVirtualEnergy > 0.0 || v.mBatteryChargeFraction > 0.0)
-                });
+                let ve_available = tel.as_ref()
+                    .and_then(|t| current_focus.telemetry_row(t))
+                    .map(|v| v.mVirtualEnergy > 0.0 || v.mBatteryChargeFraction > 0.0);
 
                 // --- shared-memory layout sanity check ---
                 // mWheels is the last field of rF2VehicleTelemetry, so any field
@@ -714,6 +717,7 @@ async fn task_polling(
                     s.scoring = sc;
                 }
                 s.electronics = electronics;
+                s.focus = current_focus;
                 if let Some(v) = ve_available {
                     s.ve_available = Some(v);
                 }
@@ -870,7 +874,6 @@ async fn task_broadcaster(
     let mut last_session     = epoch - session_interval;
     let mut last_electronics = epoch - electronics_interval;
 
-    let mut player_id: i32 = -1;
 
     // Fuel strategy tracker — lives here for the lifetime of the broadcaster task.
     let mut fuel_tracker = FuelTracker::new();
@@ -937,15 +940,13 @@ async fn task_broadcaster(
             if send_tel {
                 if let (Some(ref tel), Some(ref sc)) = (&s.telemetry, &s.scoring) {
 
-                    let current_fuel = tel
-                        .player()
-                        .or_else(|| tel.mVehicles.iter().find(|v| v.mID == player_id))
+                    // The focused car: during a driver swap the tracker keeps
+                    // following the team car, so lap times carry on.
+                    let current_fuel = s.focus.telemetry_row(tel)
                         .map(|v| v.mFuel)
                         .unwrap_or(0.0);
 
-                    let player_sc = sc.mVehicles
-                        .iter()
-                        .find(|v| v.mID == player_id || v.mIsPlayer != 0);
+                    let player_sc = s.focus.scoring_row(sc);
 
                     let current_lap = player_sc
                         .map(|v| v.mTotalLaps as i32)
@@ -980,27 +981,27 @@ async fn task_broadcaster(
             }
 
             let tel_msg = if send_tel {
-                s.telemetry.as_ref().and_then(|t| build_telemetry_update(t, player_id, &fuel_snapshot, s.ve_history.clone(), s.ve_available))
+                s.telemetry.as_ref().and_then(|t| build_telemetry_update(t, s.focus, &fuel_snapshot, s.ve_history.clone(), s.ve_available))
             } else {
                 None
             };
 
-            let sc_result: Option<(ServerMessage, i32)> = if send_scoring {
-                s.scoring.as_ref().map(|sc| build_scoring_update(sc, s.telemetry.as_ref()))
+            let sc_result: Option<ServerMessage> = if send_scoring {
+                s.scoring.as_ref().map(|sc| build_scoring_update(sc, s.telemetry.as_ref(), s.focus))
             } else {
                 None
             };
 
             let session_msg = if send_session {
                 s.scoring.as_ref().map(|sc| {
-                    let class = sc.player().map(|v| bytes_to_str(&v.mVehicleClass)).unwrap_or("");
+                    let class = s.focus.scoring_row(sc).map(|v| bytes_to_str(&v.mVehicleClass)).unwrap_or("");
                     historical_best.observe(
                         &fuel_session_key,
                         bytes_to_str(&sc.mScoringInfo.mTrackName),
                         class,
                         sc.mScoringInfo.mCurrentET,
                     );
-                    build_session_info(sc, s.weather_forecast.clone(), historical_best.get())
+                    build_session_info(sc, s.weather_forecast.clone(), historical_best.get(), s.focus)
                 })
             } else {
                 None
@@ -1010,7 +1011,7 @@ async fn task_broadcaster(
                 Some(build_vehicle_status(
                     s.telemetry.as_ref(),
                     s.scoring.as_ref(),
-                    player_id,
+                    s.focus,
                     &s.wearables,
                 ))
             } else {
@@ -1111,8 +1112,7 @@ async fn task_broadcaster(
             });
         }
 
-        if let Some((sc_msg, pid)) = sc_result {
-            player_id = pid;
+        if let Some(sc_msg) = sc_result {
             ws.broadcast(sc_msg);
             last_scoring = now;
         }

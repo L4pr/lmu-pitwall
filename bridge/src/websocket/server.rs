@@ -303,6 +303,14 @@ async fn handle_client(
                                     continue;
                                 }
 
+                                // Dashboard picked a car to follow — shared by all
+                                // dashboards, picked up by the next scoring frame.
+                                if let ClientCommand::FocusSelectCar { id } = cmd {
+                                    crate::focus::pick_car(id);
+                                    info!("Client {} picked car {} to follow", peer, id);
+                                    continue;
+                                }
+
                                 let is_engineer = matches!(
                                     cmd,
                                     ClientCommand::EngineerGetStatus

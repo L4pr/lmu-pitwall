@@ -174,7 +174,12 @@ export interface ScoringUpdate {
   session_time: number
   num_vehicles: number
   vehicles: VehicleScoring[]
+  /** The car the dashboard shows: yours, or your team's car while a teammate drives it; -1 = none */
   player_vehicle_id: number
+  /** player_vehicle_id is driven by someone else — fuel and tyre wear may arrive as zeros */
+  spectating: boolean
+  /** The bridge doesn't know your car yet — a car may be picked (Standings) until you drive */
+  car_pick_allowed: boolean
 }
 
 export interface SessionInfo {

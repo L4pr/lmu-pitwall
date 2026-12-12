@@ -6,6 +6,7 @@ import { getClassColor } from '../../utils/classColors'
 import { DAMAGE_ZONES, dentPct } from '../../utils/damage'
 import { hexAlpha, fmtSec, fmtLap, fmtTimeDiff, sectorColor, bestS2, SECTOR_SB } from '../../utils/lapFormat'
 import type { VehicleScoring } from '../../types/telemetry'
+import { sendBridgeCommand } from '../../hooks/useWebSocket'
 
 function ClassBadge({ position, vehicleClass }: { position: string; vehicleClass: string }) {
   const base = getClassColor(vehicleClass)
@@ -99,6 +100,11 @@ export default function Standings() {
 
   const vehicles = useTelemetryStore((s) => s.scoring.vehicles)
   const playerId = useTelemetryStore((s) => s.scoring.player_vehicle_id)
+  // Before you've driven the bridge doesn't know your car: click a row to
+  // follow it. Once you drive, your own car takes over and this switches off.
+  const carPickAllowed = useTelemetryStore((s) => s.scoring.car_pick_allowed)
+  const pickCar = (id: number) =>
+    sendBridgeCommand({ command: 'focus_select_car', id: id === playerId ? -1 : id })
   const sessionType = useTelemetryStore((s) => s.scoring.session_type)
   const numVehicles = useTelemetryStore((s) => s.scoring.num_vehicles)
   const allDrivers = useTelemetryStore((s) => s.allDrivers.drivers)
@@ -235,6 +241,11 @@ export default function Standings() {
       }}>
         <span style={{ fontFamily: fonts.body, fontSize: 15, color: colors.textMuted, letterSpacing: 2, textTransform: 'uppercase' }}>
           {sessionType || 'Standings'}
+          {carPickAllowed && (
+            <span style={{ marginLeft: 10, letterSpacing: 0, textTransform: 'none', color: colors.primary, fontSize: 13 }}>
+              {playerId >= 0 ? 'Following picked car · click another to switch' : 'Click your team’s car to follow it'}
+            </span>
+          )}
         </span>
         <span style={{ fontFamily: fonts.mono, fontSize: 15, color: colors.textMuted }}>
           {rows.length < sorted.length ? `${rows.length} / ${numVehicles}` : numVehicles} cars
@@ -277,7 +288,11 @@ export default function Standings() {
             const cS3 = sectorColor(vS3, sbS3, -1)
 
             return (
-              <div key={v.id} ref={isPlayer ? playerRowRef : undefined} style={{
+              <div key={v.id} ref={isPlayer ? playerRowRef : undefined}
+                onClick={carPickAllowed ? () => pickCar(v.id) : undefined}
+                title={carPickAllowed ? (isPlayer ? 'Stop following this car' : 'Follow this car') : undefined}
+                style={{
+                cursor: carPickAllowed ? 'pointer' : undefined,
                 display: 'flex', alignItems: 'center', gap: 4,
                 padding: '3px 4px', borderRadius: 3,
                 background: isPlayer ? `${colors.primary}18` : 'transparent',

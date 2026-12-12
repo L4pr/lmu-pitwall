@@ -193,7 +193,15 @@ pub enum ServerMessage {
         session_time: f64,
         num_vehicles: i32,
         vehicles: Vec<VehicleScoring>,
+        /// The car the dashboard shows: yours while you drive, your team's car
+        /// while a teammate drives it; -1 = none.
         player_vehicle_id: i32,
+        /// `player_vehicle_id` is a car someone else is driving. LMU may then
+        /// withhold fuel and tyre wear for it (they arrive as zeros).
+        spectating: bool,
+        /// The bridge doesn't know your car (you haven't driven yet, or that
+        /// car is gone), so a dashboard may pick one with `focus_select_car`.
+        car_pick_allowed: bool,
     },
 
     /// Low frequency: ~1Hz
@@ -601,6 +609,10 @@ pub enum ClientCommand {
     /// Register the client's audio role. "audio" (default) = receives EngineerAudio
     /// messages. "display_only" = no audio, visual only. Send immediately after connect.
     EngineerRegisterClientRole { role: String },
+
+    /// Follow this car (`mID`; -1 = none) until you drive yourself. Only used
+    /// while the bridge doesn't know your car (`car_pick_allowed`).
+    FocusSelectCar { id: i32 },
     /// Update the rule-engine behavior snapshot (sent on every relevant settings change).
     EngineerUpdateBehavior {
         enabled: bool,

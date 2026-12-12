@@ -80,6 +80,8 @@ interface ScoringSection {
   num_vehicles: number
   vehicles: VehicleScoring[]
   player_vehicle_id: number
+  spectating: boolean
+  car_pick_allowed: boolean
 }
 
 interface SessionSection {
@@ -191,6 +193,8 @@ const defaultScoring: ScoringSection = {
   num_vehicles: 0,
   vehicles: [],
   player_vehicle_id: -1,
+  spectating: false,
+  car_pick_allowed: false,
 }
 
 const defaultSession: SessionSection = {
@@ -376,6 +380,8 @@ export const useTelemetryStore = create<TelemetryStore>((set) => ({
               num_vehicles: msg.num_vehicles,
               vehicles: msg.vehicles,
               player_vehicle_id: msg.player_vehicle_id,
+              spectating: msg.spectating ?? false,
+              car_pick_allowed: msg.car_pick_allowed ?? false,
             },
             lapHistory,
             _lapTracking: tracking,

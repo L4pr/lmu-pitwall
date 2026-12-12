@@ -55,6 +55,7 @@ export default function FuelManager() {
   const fuel             = useTelemetryStore((s) => s.telemetry.fuel)
   const fuelCapacity     = useTelemetryStore((s) => s.telemetry.fuel_capacity)
   const fuelPct          = useTelemetryStore((s) => s.telemetry.fuel_pct)
+  const spectating       = useTelemetryStore((s) => s.scoring.spectating)
   const avgConsumption   = useTelemetryStore((s) => s.telemetry.fuel_avg_consumption)
   const sampleCount      = useTelemetryStore((s) => s.telemetry.fuel_avg_sample_count)
   const lapsRemaining    = useTelemetryStore((s) => s.telemetry.fuel_laps_remaining)
@@ -80,6 +81,10 @@ export default function FuelManager() {
   const decimals = unit === 'gal' ? 2 : 1
 
   const hasData = sampleCount > 0
+
+  // While a teammate drives, LMU may send no fuel for the car (zeros). Show
+  // "—" then, rather than an empty tank and a false PIT NOW.
+  const fuelHidden = spectating && fuelCapacity <= 0
 
   // --- Average lap time (rolling median from bridge, fallback to scoring,
   //     then to the best lap ever driven here before this session has one) ---
@@ -154,7 +159,7 @@ export default function FuelManager() {
   const refuelVeDisplay    = latchRef.current.refuelPct
   const refuelVeExtraStops = latchRef.current.extraStops
   // --- Fuel refuel (non-VE vehicles): delta = liters to ADD ---
-  const neededFuelTotal = (noVeVehicle && hasData && totalLapsNeeded !== null)
+  const neededFuelTotal = (!fuelHidden && noVeVehicle && hasData && totalLapsNeeded !== null)
     ? totalLapsNeeded * avgConsumption
     : null
   const refuelFuelDelta = neededFuelTotal !== null
@@ -169,7 +174,7 @@ export default function FuelManager() {
     : 0
 
   // --- Remaining row ---
-  const fuelLapsLeft = (hasData && isFinite(lapsRemaining)) ? lapsRemaining : null
+  const fuelLapsLeft = (!fuelHidden && hasData && isFinite(lapsRemaining)) ? lapsRemaining : null
 
   // veLapsLeft = 0 when virtualEnergy = 0 → correctly triggers PIT NOW via effectiveLapsLeft
   const veLapsLeft = (!noVeVehicle && veConsPerLap !== null && veConsPerLap > 0)
@@ -382,7 +387,7 @@ export default function FuelManager() {
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span style={{ fontFamily: fonts.body, fontSize: 15, color: colors.textMuted, letterSpacing: 2, textTransform: 'uppercase' }}>
-          Fuel Manager
+          Fuel Manager{spectating ? ' · Teammate' : ''}
         </span>
         <span style={{ fontFamily: fonts.heading, fontSize: 15, color: stintColor, transition: 'color 0.3s' }}>
           Stint {stintNumber}
@@ -405,7 +410,7 @@ export default function FuelManager() {
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
           <span style={{ fontFamily: fonts.heading, fontSize: 20, color: barColor, lineHeight: 1, transition: 'color 0.3s' }}>
-            {toDisplayFuel(fuel).toFixed(decimals)}{unit}
+            {fuelHidden ? '—' : `${toDisplayFuel(fuel).toFixed(decimals)}${unit}`}
           </span>
           <span style={{ fontFamily: fonts.body, fontSize: 15, color: colors.textMuted }}>
             / {toDisplayFuel(fuelCapacity).toFixed(decimals)}{unit} &nbsp; {(fuelPct * 100).toFixed(0)}%
