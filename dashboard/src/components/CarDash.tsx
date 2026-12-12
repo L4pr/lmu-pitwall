@@ -538,8 +538,10 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
             <CornerTemps tire={tires[3]} x={1270} y={560} anchor="start" tempFmt={tempFmt} />
           </g>
         )}
-        {vs.aero_damage > 0 && (
-          <Value x={1155} y={705} size={32} anchor="middle" color={vs.aero_damage > 0.3 ? RED : ORANGE}>
+        {/* Shown whenever LMU sends it (0 % included); -1 means no data. */}
+        {vs.aero_damage >= 0 && (
+          <Value x={1155} y={705} size={32} anchor="middle"
+            color={vs.aero_damage > 0.3 ? RED : vs.aero_damage > 0 ? ORANGE : '#9ca3af'}>
             {`AERO ${Math.round(vs.aero_damage * 100)}%`}
           </Value>
         )}

@@ -6,7 +6,7 @@ import { usePitMenuStore } from '../stores/pitMenuStore'
 import { sendBridgeCommand } from '../hooks/useWebSocket'
 import { isValidLapTime, veConsumptionPerLap } from '../utils/fuelMath'
 import { computeStrategy, type StopPlan } from '../utils/pitStrategy'
-import { ROW, findRow, isNoChange, pickOptionAtLeast, stepByValue, usableCompounds, type PitMenuRow, type PitStopEstimate } from '../utils/pitMenu'
+import { ROW, findRow, isNoChange, pickOptionAtLeast, stepByValue, tyreLabel, usableCompounds, type PitMenuRow, type PitStopEstimate } from '../utils/pitMenu'
 
 const POLL_MS = 2000
 /** Unlock the buttons if a reply never comes (e.g. the connection dropped). */
@@ -238,7 +238,7 @@ function TyresCard({ rows, disabled }: { rows: PitMenuRow[]; disabled: boolean }
 
     const corner = (r: PitMenuRow, label: string) => (
       <Btn wide onClick={() => toggle(r)} disabled={disabled || !chosen} active={changing(r)}>
-        {label} {changing(r) ? `· ${r.options[r.current]}` : ''}
+        {label} {changing(r) ? `· ${tyreLabel(r.options[r.current])}` : ''}
       </Btn>
     )
 
@@ -258,7 +258,7 @@ function TyresCard({ rows, disabled }: { rows: PitMenuRow[]; disabled: boolean }
           <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
             {compounds.map((c) => (
               <Btn key={c} onClick={() => { setCompound(c); if (sel.length) apply(sel, c) }} disabled={disabled} active={c === chosen}>
-                {c}
+                {tyreLabel(c)}
               </Btn>
             ))}
           </div>
@@ -270,21 +270,33 @@ function TyresCard({ rows, disabled }: { rows: PitMenuRow[]; disabled: boolean }
   // Cars with one TIRES: row: its usable options are the buttons.
   const tires = findRow(rows, ROW.tires)
   if (!tires) return null
-  return <OptionsCard title="Tyres" row={tires} disabled={disabled} />
+  return <OptionsCard title="Tyres" row={tires} disabled={disabled} label={tyreLabel} />
 }
 
-function OptionsCard({ title, row, disabled }: { title: string; row: PitMenuRow; disabled: boolean }) {
+function OptionsCard({ title, row, disabled, label, hint }: {
+  title: string; row: PitMenuRow; disabled: boolean; label?: (text: string) => string; hint?: string | null
+}) {
   return (
-    <Card title={title}>
+    <Card title={title} right={hint ? <span style={{ fontFamily: fonts.body, fontSize: 14, color: colors.accent }}>{hint}</span> : undefined}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {row.options.map((o, i) => (row.unusable?.[i] && i !== row.current) ? null : (
           <Btn key={i} wide onClick={() => setRows([{ name: row.name, index: i }])} disabled={disabled} active={i === row.current}>
-            {o}
+            {label ? label(o) : o}
           </Btn>
         ))}
       </div>
     </Card>
   )
+}
+
+/** Repair card. "Repair Body" only fixes aero; suspension needs "Repair All",
+ *  which LMU only lists once the suspension is damaged. */
+function RepairCard({ row, disabled }: { row: PitMenuRow; disabled: boolean }) {
+  const susp = useTelemetryStore((s) => s.vehicleStatus.suspension_damage)
+  const suspDamaged = susp.some((v) => v > 0.005)
+  const fixesAll = /repair\s*all/i.test(row.options[row.current] ?? '')
+  const hint = suspDamaged && !fixesAll ? 'Suspension damaged: only Repair All fixes it' : null
+  return <OptionsCard title="Repair" row={row} disabled={disabled} hint={hint} />
 }
 
 function pctColor(p: number): string {
@@ -295,8 +307,10 @@ function pctColor(p: number): string {
  *  that drives the repair time. */
 function PitTimeCard({ estimate }: { estimate: PitStopEstimate | null }) {
   const vs = useTelemetryStore((s) => s.vehicleStatus)
+  // LMU's total is the time stopped in the box. Energy fills during refuelling,
+  // so its time is not part of the total and isn't listed as an extra.
   const parts: [string, number][] = estimate ? ([
-    ['Fuel', estimate.fuel], ['Energy', estimate.ve], ['Tyres', estimate.tires],
+    ['Refuel', estimate.fuel], ['Tyres', estimate.tires],
     ['Repair', estimate.damage], ['Brakes', estimate.brakes], ['Brake ducts', estimate.brake_ducts],
     ['Driver swap', estimate.driver_swap], ['Penalty', estimate.penalties],
   ] as [string, number][]).filter(([, v]) => v > 0.05) : []
@@ -305,7 +319,7 @@ function PitTimeCard({ estimate }: { estimate: PitStopEstimate | null }) {
   const hasSusp = susp.some((v) => v !== null)
 
   return (
-    <Card title="Pit stop time" right={<Small>LMU&apos;s estimate for these settings</Small>}>
+    <Card title="Time stopped in the box" right={<Small>LMU&apos;s estimate, plus a few seconds of random delay</Small>}>
       <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 130 }}>
           <Big color={colors.primary}>{estimate ? `${estimate.total.toFixed(1)} s` : '—'}</Big>
@@ -389,7 +403,7 @@ export default function PitStrategy({ onClose }: { onClose: () => void }) {
           {available && (
             <div style={{ flex: '1 1 440px', display: 'flex', flexDirection: 'column', gap: 12 }}>
               <FuelCard rows={rows} disabled={disabled} />
-              {damage && <OptionsCard title="Repair" row={damage} disabled={disabled} />}
+              {damage && <RepairCard row={damage} disabled={disabled} />}
               <PitTimeCard estimate={estimate} />
             </div>
           )}

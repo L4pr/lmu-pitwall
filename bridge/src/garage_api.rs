@@ -1,16 +1,16 @@
 //! LMU REST API client — reads strategy VE history, wearables damage, and weather forecast.
 //!
 //! Endpoints:
-//!   GET http://localhost:6397/rest/strategy/usage
-//!   GET http://localhost:6397/rest/garage/UIScreen/RepairAndRefuel
-//!   GET http://localhost:6397/rest/sessions/weather
+//!   GET http://127.0.0.1:6397/rest/strategy/usage
+//!   GET http://127.0.0.1:6397/rest/garage/UIScreen/RepairAndRefuel
+//!   GET http://127.0.0.1:6397/rest/sessions/weather
 //!
 //! On non-Windows builds these always return `None` — the API is only
 //! available when LMU is running on Windows.
 
-const STRATEGY_USAGE_URL: &str = "http://localhost:6397/rest/strategy/usage";
-const REPAIR_AND_REFUEL_URL: &str = "http://localhost:6397/rest/garage/UIScreen/RepairAndRefuel";
-const WEATHER_FORECAST_URL: &str = "http://localhost:6397/rest/sessions/weather";
+const STRATEGY_USAGE_URL: &str = "http://127.0.0.1:6397/rest/strategy/usage";
+const REPAIR_AND_REFUEL_URL: &str = "http://127.0.0.1:6397/rest/garage/UIScreen/RepairAndRefuel";
+const WEATHER_FORECAST_URL: &str = "http://127.0.0.1:6397/rest/sessions/weather";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -112,7 +112,15 @@ mod imp {
             .map_err(|e| tracing::warn!("RepairAndRefuel API JSON parse error: {}", e))
             .ok()?;
 
-        let w = json.get("wearables")?;
+        let Some(w) = json.get("wearables") else {
+            // Say once which keys LMU did send, so a changed layout is easy to spot.
+            static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                let keys: Vec<&str> = json.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
+                tracing::warn!("RepairAndRefuel has no 'wearables' (keys: {:?}); damage % unavailable", keys);
+            }
+            return None;
+        };
 
         let aero_damage = w
             .get("body").and_then(|b| b.get("aero")).and_then(|v| v.as_f64())

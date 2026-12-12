@@ -35,6 +35,12 @@ export function usableCompounds(row: PitMenuRow): string[] {
   return out
 }
 
+/** How to show a tyre option: LMU sends "New Medium " (trailing space);
+ *  show "Medium". Other texts (e.g. "Used Medium …") are only trimmed. */
+export function tyreLabel(text: string): string {
+  return text.trim().replace(/^new\s+/i, '')
+}
+
 /** Row names in LMU's pit menu. */
 export const ROW = {
   fuel: 'FUEL:',
