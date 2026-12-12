@@ -11,6 +11,7 @@ mod fuel_calculator;
 mod garage_api;
 mod http_server;
 mod lap_tracker;
+mod pit_menu;
 mod post_race;
 mod protocol;
 mod race_engineer;

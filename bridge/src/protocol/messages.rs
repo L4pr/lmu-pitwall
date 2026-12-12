@@ -374,6 +374,17 @@ pub enum ServerMessage {
     /// Sent when a fuel calculator command fails.
     FuelCalcError { message: String },
 
+    /// Reply to `PitMenuGet` / `PitMenuSet`: LMU's pit menu as it is now.
+    /// `available` is false when LMU's pit menu can't be reached; `error` says
+    /// why, or why a requested change didn't go through.
+    PitMenuState {
+        available: bool,
+        rows: Vec<PitMenuRow>,
+        error: Option<String>,
+        /// LMU's own estimate of the stop for the current pit menu settings.
+        estimate: Option<PitStopEstimate>,
+    },
+
     // -----------------------------------------------------------------------
     // Race Engineer responses
     // -----------------------------------------------------------------------
@@ -636,6 +647,14 @@ pub enum ClientCommand {
     },
 
     // -----------------------------------------------------------------------
+    // Pit menu commands (LMU REST API, see pit_menu.rs)
+    // -----------------------------------------------------------------------
+    /// Read LMU's pit menu.
+    PitMenuGet,
+    /// Choose options in LMU's pit menu, then read it back.
+    PitMenuSet { changes: Vec<PitMenuChange> },
+
+    // -----------------------------------------------------------------------
     // Fuel Calculator commands
     // -----------------------------------------------------------------------
     /// Request available track/car combinations from the PostRace DB.
@@ -667,4 +686,43 @@ pub enum ClientCommand {
         #[serde(default)]
         buffer_laps: Option<u32>,
     },
+}
+
+/// One row of LMU's pit menu, e.g. `FUEL:` with its options and the chosen one.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PitMenuRow {
+    pub name: String,
+    /// Index into `options` of the current choice.
+    pub current: i64,
+    pub options: Vec<String>,
+    /// LMU's `type` for each option (e.g. a tyre compound), "" when absent.
+    #[serde(default)]
+    pub types: Vec<String>,
+    /// Options LMU marks as not usable for this car (text says "invalid"/"unavailable").
+    #[serde(default)]
+    pub unusable: Vec<bool>,
+}
+
+/// Seconds per pit job, from LMU's `/rest/strategy/pitstop-estimate`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PitStopEstimate {
+    pub total: f64,
+    pub fuel: f64,
+    pub ve: f64,
+    pub tires: f64,
+    pub damage: f64,
+    pub brakes: f64,
+    #[serde(alias = "brakeDucts")]
+    pub brake_ducts: f64,
+    #[serde(alias = "driverSwap")]
+    pub driver_swap: f64,
+    pub penalties: f64,
+}
+
+/// Choose option `index` in the pit menu row called `name`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PitMenuChange {
+    pub name: String,
+    pub index: i64,
 }

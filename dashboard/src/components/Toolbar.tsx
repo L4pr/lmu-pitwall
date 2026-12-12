@@ -93,10 +93,12 @@ function ConnectionBadge() {
   )
 }
 
-export default function Toolbar({ onOpenSettings, onOpenResults, onOpenFuel, onOpenEngineer, resultsOpen, fuelOpen, engineerOpen }: {
+export default function Toolbar({ onOpenSettings, onOpenResults, onOpenFuel, onOpenEngineer, onOpenPit, resultsOpen, fuelOpen, engineerOpen, pitOpen }: {
   onOpenSettings: () => void
   onOpenResults: () => void
   onOpenFuel: () => void
+  onOpenPit: () => void
+  pitOpen: boolean
   onOpenEngineer: () => void
   resultsOpen: boolean
   fuelOpen: boolean
@@ -197,6 +199,11 @@ export default function Toolbar({ onOpenSettings, onOpenResults, onOpenFuel, onO
 
       {/* Spacer */}
       <div style={{ flex: 1 }} />
+
+      {/* Pit Strategy */}
+      <ToolbarBtn onClick={onOpenPit} title="Pit Strategy" active={pitOpen}>
+        <span style={{ fontFamily: fonts.heading, fontSize: 20, letterSpacing: 1, whiteSpace: 'nowrap' }}>Pit Strategy</span>
+      </ToolbarBtn>
 
       {/* Race Engineer */}
       <ToolbarBtn onClick={onOpenEngineer} title="Race Engineer" active={engineerOpen}>🎙</ToolbarBtn>

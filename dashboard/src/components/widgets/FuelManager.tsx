@@ -2,10 +2,7 @@ import { useRef } from 'react'
 import { useTelemetryStore } from '../../stores/telemetryStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { colors, fonts } from '../../styles/theme'
-
-function isValidLapTime(t: number): boolean {
-  return t > 10 && t < 600
-}
+import { isValidLapTime, veConsumptionPerLap } from '../../utils/fuelMath'
 
 function fuelBarColor(pct: number): string {
   if (pct < 0.20) return '#ef4444'
@@ -23,25 +20,6 @@ function veBarColor(pct: number): string {
   if (pct < 0.20) return '#ef4444'
   if (pct < 0.50) return '#facc15'
   return '#22c55e'
-}
-
-function arrayMedian(values: number[]): number {
-  const sorted = [...values].sort((a, b) => a - b)
-  const mid = Math.floor(sorted.length / 2)
-  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
-}
-
-/** Compute median VE drop per lap from the history array.
- *  Ignores transitions where VE rises (pit stop / refuel). */
-function veConsumptionPerLap(history: number[]): number | null {
-  if (history.length < 2) return null
-  const drops: number[] = []
-  for (let i = 0; i < history.length - 1; i++) {
-    const diff = history[i] - history[i + 1]
-    if (diff > 0.001) drops.push(diff)
-  }
-  if (drops.length === 0) return null
-  return arrayMedian(drops)
 }
 
 function fmtTime(sec: number | null): string {

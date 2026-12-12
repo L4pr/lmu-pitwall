@@ -389,6 +389,9 @@ fn dispatch_command(cmd: ClientCommand) -> ServerMessage {
         ClientCommand::FuelCalcInit | ClientCommand::FuelCalcCompute { .. } => {
             fuel_handle(cmd)
         }
+        ClientCommand::PitMenuGet | ClientCommand::PitMenuSet { .. } => {
+            crate::pit_menu::handle(cmd)
+        }
         _ => post_race_handle(cmd),
     }
 }

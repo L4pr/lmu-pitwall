@@ -99,3 +99,30 @@ Consumers must treat the tire block in `Telemetry` as unusable while
 `telemetry_valid` is `false` — the bridge keeps sending it rather than dropping
 fields, so the flag is the only signal. In this repo: `TireMonitor` greys the
 cells out, and the race engineer's tire rules stay silent.
+
+### `PitMenuState` (on request)
+
+Reply to the client commands below, sent only to the dashboard that asked. It
+mirrors LMU's own pit menu, read from LMU's local REST API
+(`GET 127.0.0.1:6397/rest/garage/PitMenu/receivePitMenu`, Windows only).
+
+- `available` (bool): false when LMU's pit menu can't be reached.
+- `rows`: `[{ "name": "VIRTUAL ENERGY:", "current": 10, "options": ["0%", "5%", …] }]`,
+  where `current` indexes `options`.
+- `rows[].types`: LMU's `type` per option (e.g. a tyre compound), `""` when absent.
+- `rows[].unusable`: per option, true when its text says "invalid" or "unavailable"
+  (the dashboard hides those, so only compounds the car can fit are offered).
+- `error` (string | null): why it's unavailable, or why a change didn't go through.
+- `estimate` (object | null): LMU's own pit stop estimate for the current settings,
+  from `GET 127.0.0.1:6397/rest/strategy/pitstop-estimate`, in seconds:
+  `total`, `fuel`, `ve`, `tires`, `damage`, `brakes`, `brake_ducts`, `driver_swap`,
+  `penalties`.
+
+Commands:
+
+- `{"command":"pit_menu_get"}` reads the menu.
+- `{"command":"pit_menu_set","changes":[{"name":"DAMAGE:","index":2}]}` reads the
+  menu fresh, sets `currentSetting` on the named rows (every other field is sent
+  back untouched), posts the whole list to `loadPitMenu`, then reads it again and
+  replies with what LMU actually has. A change naming an unknown row or an index
+  outside the row's options is rejected and nothing is sent.

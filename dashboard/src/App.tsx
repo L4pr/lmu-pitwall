@@ -11,6 +11,7 @@ import { engineerService } from './features/race-engineer/audio/AudioEngineerSer
 import { useEngineerSettingsStore } from './features/race-engineer/state/engineerSettings'
 import { useSettingsStore } from './stores/settingsStore'
 import CarDash from './components/CarDash'
+import PitStrategy from './components/PitStrategy'
 
 export default function App() {
   useWebSocket()
@@ -18,6 +19,7 @@ export default function App() {
   const [resultsOpen, setResultsOpen] = useState(false)
   const [fuelOpen, setFuelOpen] = useState(false)
   const [engineerOpen, setEngineerOpen] = useState(false)
+  const [pitOpen, setPitOpen] = useState(false)
   const updateSettings = useSettingsStore((s) => s.update)
   const viewMode = useSettingsStore((s) => s.viewMode)
 
@@ -79,9 +81,11 @@ export default function App() {
     }}>
       <Toolbar
         onOpenSettings={() => setSettingsOpen(true)}
-        onOpenResults={() => { setFuelOpen(false); setEngineerOpen(false); setResultsOpen(v => !v) }}
-        onOpenFuel={() => { setResultsOpen(false); setEngineerOpen(false); setFuelOpen(v => !v) }}
-        onOpenEngineer={() => { setResultsOpen(false); setFuelOpen(false); setEngineerOpen(v => !v) }}
+        onOpenResults={() => { setFuelOpen(false); setEngineerOpen(false); setPitOpen(false); setResultsOpen(v => !v) }}
+        onOpenFuel={() => { setResultsOpen(false); setEngineerOpen(false); setPitOpen(false); setFuelOpen(v => !v) }}
+        onOpenEngineer={() => { setResultsOpen(false); setFuelOpen(false); setPitOpen(false); setEngineerOpen(v => !v) }}
+        onOpenPit={() => { setResultsOpen(false); setFuelOpen(false); setEngineerOpen(false); setPitOpen(v => !v) }}
+        pitOpen={pitOpen}
         resultsOpen={resultsOpen}
         fuelOpen={fuelOpen}
         engineerOpen={engineerOpen}
@@ -92,7 +96,9 @@ export default function App() {
           ? <FuelCalculator onClose={() => setFuelOpen(false)} />
           : engineerOpen
             ? <RaceEngineerPage onClose={() => setEngineerOpen(false)} />
-            : <WidgetGrid />
+            : pitOpen
+              ? <PitStrategy onClose={() => setPitOpen(false)} />
+              : <WidgetGrid />
       }
       <Settings open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>

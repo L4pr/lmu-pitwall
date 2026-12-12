@@ -18,6 +18,7 @@ import { useSettingsStore } from '../stores/settingsStore'
 import { fonts } from '../styles/theme'
 import { tempColorC, brakeColorC } from '../utils/tireColors'
 import type { TireData, VehicleScoring } from '../types/telemetry'
+import PitStrategy from './PitStrategy'
 import { LapDeltaTracker } from '../utils/lapDelta'
 
 const W = 1400
@@ -376,6 +377,9 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
+  // The STRATEGY button opens the pit strategy screen over the dash.
+  const [strategyOpen, setStrategyOpen] = useState(false)
+
   // Tap anywhere: show the exit / fullscreen buttons for a few seconds.
   const [showControls, setShowControls] = useState(false)
   const [tap, setTap] = useState(0)
@@ -544,12 +548,30 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
         <Value x={70} y={778} size={40} color={YELLOW}>
           {(scoring.session_type || 'NO SESSION').toUpperCase()}
         </Value>
+        <g
+          onClick={(e) => { e.stopPropagation(); setStrategyOpen(true) }}
+          style={{ cursor: 'pointer' }}
+        >
+          <rect x={540} y={728} width={320} height={62} rx={10} fill="#111" stroke={YELLOW} strokeWidth={3} />
+          <text x={700} y={772} textAnchor="middle" fontFamily={fonts.heading} fontSize={40} letterSpacing={3} fill={YELLOW}>
+            STRATEGY
+          </text>
+        </g>
         <FuelWarnIcon x={1080} y={762} on={lowFuel} />
         <PitLimiterIcon x={1180} y={762} on={t.pit_limiter} />
         <HeadlightIcon x={1280} y={762} on={t.headlights} />
       </svg>
 
-      {showControls && (
+      {strategyOpen && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{ position: 'fixed', inset: 0, background: '#0f0f0f', display: 'flex', overflow: 'hidden' }}
+        >
+          <PitStrategy onClose={() => setStrategyOpen(false)} />
+        </div>
+      )}
+
+      {showControls && !strategyOpen && (
         <div style={{ position: 'fixed', top: 12, left: 12, display: 'flex', gap: 8 }}>
           <button
             onClick={(e) => { e.stopPropagation(); onExit() }}

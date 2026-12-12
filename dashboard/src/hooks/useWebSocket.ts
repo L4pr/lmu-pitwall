@@ -3,6 +3,8 @@ import { decode } from '@msgpack/msgpack'
 import { useTelemetryStore } from '../stores/telemetryStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { bridgeWsUrl } from '../utils/bridge'
+import { usePitMenuStore } from '../stores/pitMenuStore'
+import type { PitMenuRow, PitStopEstimate } from '../utils/pitMenu'
 import type { ServerMessage } from '../types/telemetry'
 
 export type ConnectionStatus = 'connected' | 'disconnected' | 'reconnecting'
@@ -59,6 +61,17 @@ export function useWebSocket() {
         } else {
           // Text frame → JSON fallback (debug mode)
           msg = JSON.parse(event.data as string) as ServerMessage
+        }
+        // Pit menu replies feed the Pit Strategy panel, not the telemetry store.
+        const m = msg as unknown as { type?: string; available?: boolean; rows?: PitMenuRow[]; error?: string | null; estimate?: PitStopEstimate | null }
+        if (m.type === 'PitMenuState') {
+          usePitMenuStore.getState().setState({
+            available: !!m.available,
+            rows: m.rows ?? [],
+            error: m.error ?? null,
+            estimate: m.estimate ?? null,
+          })
+          return
         }
         applyMessage(msg)
       } catch {
