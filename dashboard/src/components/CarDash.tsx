@@ -7,7 +7,7 @@
  *
  *   top      shift lights · MAP · TC · ABS · BB · time left
  *   sides    flag lights (yellow / blue)
- *   left     predicted lap · last lap · delta · fuel per lap · gaps · position · lap
+ *   left     predicted lap · lap time · last lap · best lap · delta · gaps · position · lap
  *   centre   RPM · gear · speed
  *   right    tyre and brake temperatures, damage zones on a car outline
  *   bottom   session · low fuel · pit limiter · headlights
@@ -18,6 +18,7 @@ import { useSettingsStore } from '../stores/settingsStore'
 import { fonts } from '../styles/theme'
 import { tempColorC, brakeColorC } from '../utils/tireColors'
 import type { TireData, VehicleScoring } from '../types/telemetry'
+import { LapDeltaTracker } from '../utils/lapDelta'
 
 const W = 1400
 const H = 800
@@ -75,6 +76,44 @@ function fmtGap(g: number | string | null, sign: '+' | '-'): string {
   if (g === null) return '--'
   if (typeof g === 'string') return `${sign}${g}`
   return `${sign}${Math.abs(g).toFixed(2)}`
+}
+
+// ─── own delta ──────────────────────────────────────────────────────────────
+
+/**
+ * The dashboard's own delta to the best lap (see utils/lapDelta.ts), updated
+ * on every telemetry tick. Starts over when the followed car changes.
+ */
+function useOwnDelta(): number | null {
+  const [delta, setDelta] = useState<number | null>(null)
+
+  useEffect(() => {
+    const tracker = new LapDeltaTracker()
+    let carId = -2
+
+    return useTelemetryStore.subscribe((s, old) => {
+      if (s.telemetry === old.telemetry) return
+      const id = s.scoring.player_vehicle_id
+      if (id !== carId) {
+        tracker.reset()
+        carId = id
+      }
+      const me = s.scoring.vehicles.find((v) => v.id === id)
+      const next = me
+        ? tracker.update({
+            et: s.telemetry.current_et,
+            lapStartEt: s.telemetry.lap_start_et,
+            lapDist: me.lap_dist,
+            speedMs: s.telemetry.speed_ms,
+            bestLapTime: me.best_lap_time,
+            trackLength: s.session.track_length,
+          })
+        : null
+      setDelta(next)
+    })
+  }, [])
+
+  return delta
 }
 
 // ─── pieces ─────────────────────────────────────────────────────────────────
@@ -327,6 +366,7 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
   const el = useTelemetryStore((s) => s.electronics)
   const vs = useTelemetryStore((s) => s.vehicleStatus)
   const settings = useSettingsStore()
+  const ownDelta = useOwnDelta()
 
   // Fit the fixed canvas to the screen.
   const [scale, setScale] = useState(() => Math.min(window.innerWidth / W, window.innerHeight / H))
@@ -356,10 +396,14 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
   const behind = meIdx >= 0 ? sorted[meIdx + 1] : undefined
 
   const best = me?.best_lap_time ?? -1
-  const predicted = best > 0 ? best + t.delta_best : -1
-  const delta = best > 0 ? t.delta_best : null
+  // LMU's delta while the lap counts; once it is invalidated, the dashboard's
+  // own delta, so the delta and the prediction keep running.
+  const invalid = t.lap_invalidated
+  const delta = best <= 0 ? null : invalid && ownDelta !== null ? ownDelta : t.delta_best
+  const predicted = delta === null ? -1 : best + delta
+  // Time into this lap; it runs whether the lap counts or not.
+  const lapTime = t.current_et > 0 && t.lap_start_et >= 0 ? t.current_et - t.lap_start_et : -1
 
-  const fuelPerLap = t.fuel_avg_consumption > 0 ? settings.toDisplayFuel(t.fuel_avg_consumption) : null
   const lowFuel = Number.isFinite(t.fuel_laps_remaining) && t.fuel_laps_remaining < 2 && t.fuel_avg_consumption > 0
 
   const remaining = session.session_minutes > 0 ? session.session_minutes * 60 - scoring.session_time : null
@@ -435,15 +479,21 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
         <Label x={70} y={170}>PREDICTED LAPTIME</Label>
         <Value x={70} y={250} size={92}>{fmtDashLap(predicted)}</Value>
 
-        <Label x={70} y={310}>LAST LAP</Label>
-        <Label x={340} y={310}>DELTA</Label>
-        <Value x={70} y={370} size={60}>{fmtDashLap(me?.last_lap_time ?? -1)}</Value>
-        <Value x={340} y={370} size={60} color={delta === null ? WHITE : delta <= 0 ? GREEN : ORANGE}>
+        {invalid && (
+          <Value x={460} y={170} size={30} anchor="end" color={RED}>INVALID</Value>
+        )}
+
+        <Label x={70} y={310}>LAP TIME</Label>
+        <Label x={290} y={310}>LAST LAP</Label>
+        <Value x={70} y={370} size={56} color={invalid ? RED : WHITE}>{fmtDashLap(lapTime)}</Value>
+        <Value x={290} y={370} size={56}>{fmtDashLap(me?.last_lap_time ?? -1)}</Value>
+
+        <Label x={70} y={430}>BEST LAP</Label>
+        <Label x={290} y={430}>DELTA</Label>
+        <Value x={70} y={490} size={56}>{fmtDashLap(best)}</Value>
+        <Value x={290} y={490} size={56} color={delta === null ? WHITE : delta <= 0 ? GREEN : ORANGE}>
           {delta === null ? '--' : fmtSigned(delta)}
         </Value>
-
-        <Label x={270} y={430} anchor="middle">FUEL LAP</Label>
-        <Value x={270} y={505} size={80} anchor="middle">{fuelPerLap === null ? '-.-' : fuelPerLap.toFixed(1)}</Value>
 
         {([
           ['BHD', fmtGap(gapBetween(me, behind, isRace), '+'), 85],

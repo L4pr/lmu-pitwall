@@ -168,6 +168,7 @@ export interface TelemetryUpdate {
   heading_deg: number             // world heading in degrees, 0=N, clockwise (from mOri[2])
   headlights?: boolean            // headlights on
   pit_limiter?: boolean           // pit speed limiter engaged
+  lap_invalidated?: boolean       // current lap invalidated
 }
 
 export interface ScoringUpdate {

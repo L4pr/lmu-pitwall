@@ -191,6 +191,9 @@ pub enum ServerMessage {
         /// Pit speed limiter engaged.
         #[serde(default)]
         pit_limiter: bool,
+        /// The current lap has been invalidated (track limits etc.).
+        #[serde(default)]
+        lap_invalidated: bool,
     },
 
     /// Medium frequency: ~5Hz

@@ -74,6 +74,7 @@ interface TelemetrySection {
   heading_deg: number
   headlights: boolean
   pit_limiter: boolean
+  lap_invalidated: boolean
 }
 
 interface ScoringSection {
@@ -189,6 +190,7 @@ const defaultTelemetry: TelemetrySection = {
   heading_deg: 0,
   headlights: false,
   pit_limiter: false,
+  lap_invalidated: false,
 }
 
 const defaultScoring: ScoringSection = {
@@ -346,6 +348,7 @@ export const useTelemetryStore = create<TelemetryStore>((set) => ({
             heading_deg: msg.heading_deg,
             headlights: msg.headlights ?? false,
             pit_limiter: msg.pit_limiter ?? false,
+            lap_invalidated: msg.lap_invalidated ?? false,
           },
         })
         break
