@@ -9,17 +9,10 @@ import { computeStrategy, type StopPlan } from '../utils/pitStrategy'
 import { ROW, findRow, isNoChange, pickOptionAtLeast, stepByValue, tyreLabel, usableCompounds, type PitMenuRow, type PitStopEstimate } from '../utils/pitMenu'
 
 const POLL_MS = 2000
-/** Unlock the buttons if a reply never comes (e.g. the connection dropped). */
-const PENDING_TIMEOUT_MS = 6000
 
-let pendingTimer: ReturnType<typeof setTimeout> | null = null
-
+/** Shown at once; the store sends it to LMU, one write at a time. */
 function setRows(changes: { name: string; index: number }[]) {
-  if (changes.length === 0) return
-  usePitMenuStore.getState().setPending(true)
-  sendBridgeCommand({ command: 'pit_menu_set', changes })
-  if (pendingTimer) clearTimeout(pendingTimer)
-  pendingTimer = setTimeout(() => usePitMenuStore.getState().setPending(false), PENDING_TIMEOUT_MS)
+  usePitMenuStore.getState().change(changes)
 }
 
 // ── Strategy (what's needed to finish) ───────────────────────────────────────
@@ -334,13 +327,19 @@ function PitTimeCard({ estimate }: { estimate: PitStopEstimate | null }) {
   const aero = vs.aero_damage >= 0 ? Math.round(vs.aero_damage * 100) : null
   const susp = vs.suspension_damage.map((v) => (v >= 0 ? Math.round(v * 100) : null))
   const hasSusp = susp.some((v) => v !== null)
+  // LMU's estimate leaves out its random delays; show the range they span.
+  const delay = estimate?.random_delay_max ?? 0
+  const timeText = !estimate ? '—'
+    : delay > 0.05 ? `${estimate.total.toFixed(0)}–${(estimate.total + delay).toFixed(0)} s`
+    : `${estimate.total.toFixed(1)} s`
 
   return (
-    <Card title="Time stopped in the box" right={<Small>LMU&apos;s estimate, plus a few seconds of random delay</Small>}>
+    <Card title="Time stopped in the box" right={<Small>LMU&apos;s estimate up to its maximum random delay</Small>}>
       <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 130 }}>
-          <Big color={colors.primary}>{estimate ? `${estimate.total.toFixed(1)} s` : '—'}</Big>
+          <Big color={colors.primary}>{timeText}</Big>
           {parts.map(([k, v]) => <Small key={k}>{k} {v.toFixed(1)} s</Small>)}
+          {delay > 0.05 && <Small>Random delay up to {delay.toFixed(0)} s</Small>}
           {estimate && parts.length === 0 && <Small>Nothing selected</Small>}
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
@@ -375,7 +374,8 @@ export default function PitStrategy({ onClose }: { onClose: () => void }) {
     return () => clearInterval(id)
   }, [connected])
 
-  const disabled = !available || pending
+  // Buttons stay usable while LMU catches up: taps queue up in the store.
+  const disabled = !available
   const damage = findRow(rows, ROW.damage)
   const status = !connected ? 'Not connected to the bridge'
     : !loaded ? 'Reading the pit menu…'

@@ -385,6 +385,10 @@ pub enum ServerMessage {
         error: Option<String>,
         /// LMU's own estimate of the stop for the current pit menu settings.
         estimate: Option<PitStopEstimate>,
+        /// True for the reply to a `pit_menu_set`, false for a `pit_menu_get`,
+        /// so the dashboard knows when its change has landed.
+        #[serde(default)]
+        reply_to_set: bool,
     },
 
     // -----------------------------------------------------------------------
@@ -720,6 +724,9 @@ pub struct PitStopEstimate {
     #[serde(alias = "driverSwap")]
     pub driver_swap: f64,
     pub penalties: f64,
+    /// Not from LMU's estimate: the most LMU's random delays can add for the
+    /// jobs in this stop (pitStopTimes.times in RepairAndRefuel).
+    pub random_delay_max: f64,
 }
 
 /// Choose option `index` in the pit menu row called `name`.
