@@ -1,8 +1,8 @@
 //! LMU pit menu: read it, and change rows in it, through LMU's local REST API.
 //!
-//!   GET  http://localhost:6397/rest/garage/PitMenu/receivePitMenu
+//!   GET  http://127.0.0.1:6397/rest/garage/PitMenu/receivePitMenu
 //!        → JSON array of rows: { name, currentSetting, settings: [{ text, .. }], .. }
-//!   POST http://localhost:6397/rest/garage/PitMenu/loadPitMenu
+//!   POST http://127.0.0.1:6397/rest/garage/PitMenu/loadPitMenu
 //!        ← the same array back, with only `currentSetting` changed
 //!
 //! The API is unofficial and undocumented, so rows are kept as raw JSON and

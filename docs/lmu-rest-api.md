@@ -20,8 +20,10 @@ The richest endpoint. Top-level keys: `currentWeather`, `fuelInfo`, `pitMenu`,
 
 - `wearables.body.aero`: one number, **0 = undamaged**, rising to 1.
 - `wearables.suspension`: 4 numbers, **FL, FR, RL, RR**, 0 = intact.
-- `wearables.brakes`, `wearables.tires`: 4 numbers each, **1 = new, 0 = worn
-  out** (the opposite of damage).
+- `wearables.tires`: 4 numbers, **1 = new, 0 = worn out** (the opposite of
+  damage).
+- `wearables.brakes`: 4 numbers, **wear used up, 0 = new** (about 0.03 after a
+  few laps; the capture report called it 1 = new, but the numbers say otherwise).
 - `wearables.body.detachableParts`: 18 booleans (unchanged by the hits we tried).
 - `fuelInfo`: `currentFuel`/`maxFuel` (litres), `currentVirtualEnergy`/
   `maxVirtualEnergy` (raw units, e.g. 770000000).
