@@ -40,8 +40,8 @@ prepare-dist:
 	@mkdir -p $(DIST_DIR)/installer
 	@cp installer/lmu-pitwall-installer.iss $(DIST_DIR)/installer/
 	@cp $(DIST_DIR)/lmu-pitwall.exe $(DIST_DIR)/installer/
-	@VER=$$(cat VERSION) && printf '@echo off\r\necho Building LMU Pitwall Installer...\r\necho.\r\n"C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe" "%%~dp0installer\\lmu-pitwall-installer.iss"\r\nif errorlevel 1 (\r\n    echo.\r\n    echo ERROR: Inno Setup not found.\r\n    echo Please install Inno Setup 6 from: https://jrsoftware.org/isdl.php\r\n    pause\r\n    exit /b 1\r\n)\r\necho.\r\necho Done! Installer created: installer\\LMU-Pitwall-Setup-%s.exe\r\necho.\r\npause\r\n' "$$VER" > $(DIST_DIR)/build-installer.bat
-	@ISCC="$$HOME/.wine/drive_c/Program Files (x86)/Inno Setup 6/ISCC.exe"; \
+	@VER=$$(cat VERSION) && printf '@echo off\r\necho Building LMU Pitwall Installer...\r\necho.\r\nset "ISCC=C:\\Program Files\\Inno Setup 7\\ISCC.exe"\r\nif not exist "%%ISCC%%" set "ISCC=C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe"\r\nif not exist "%%ISCC%%" (\r\n    echo ERROR: Inno Setup not found.\r\n    echo Please install Inno Setup 7 from: https://jrsoftware.org/isdl.php\r\n    pause\r\n    exit /b 1\r\n)\r\n"%%ISCC%%" "%%~dp0installer\\lmu-pitwall-installer.iss"\r\nif errorlevel 1 (\r\n    echo.\r\n    echo ERROR: Installer build failed.\r\n    pause\r\n    exit /b 1\r\n)\r\necho.\r\necho Done! Installer created: installer\\LMU-Pitwall-Setup-%s.exe\r\necho.\r\npause\r\n' "$$VER" > $(DIST_DIR)/build-installer.bat
+	@ISCC="$$HOME/.wine/drive_c/Program Files/Inno Setup 7/ISCC.exe"; \
 	 VER=$$(cat VERSION); \
 	 if command -v wine >/dev/null 2>&1 && [ -f "$$ISCC" ]; then \
 	   echo "=== Building Inno Setup installer (Wine) ==="; \

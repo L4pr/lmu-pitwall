@@ -2,7 +2,7 @@
 # LMU Pitwall — release script
 # Usage: ./scripts/release.sh [--no-bump] [--no-serve] [--no-installer] [--port 8080]
 #
-# Installer build requires Wine + Inno Setup 6 (one-time setup):
+# Installer build requires Wine + Inno Setup 7 (one-time setup):
 #   sudo dnf install wine   # or: sudo apt install wine
 #   ./scripts/install-innosetup.sh
 set -euo pipefail
@@ -16,7 +16,7 @@ PORT=8080
 BUMP=true
 SERVE=true
 INSTALLER=true
-ISCC_WINE="$HOME/.wine/drive_c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+ISCC_WINE="$HOME/.wine/drive_c/Program Files/Inno Setup 7/ISCC.exe"
 
 # Parse args
 while [[ $# -gt 0 ]]; do
@@ -64,7 +64,7 @@ cp installer/lmu-pitwall-installer.iss "$DIST_DIR/installer/"
 cp "$DIST_DIR/lmu-pitwall.exe"         "$DIST_DIR/installer/"
 
 # build-installer.bat (Windows line endings)
-printf '@echo off\r\necho Building LMU Pitwall Installer...\r\necho.\r\n"C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe" "%%~dp0installer\\lmu-pitwall-installer.iss"\r\nif errorlevel 1 (\r\n    echo.\r\n    echo ERROR: Inno Setup not found.\r\n    echo Please install Inno Setup 6 from: https://jrsoftware.org/isdl.php\r\n    pause\r\n    exit /b 1\r\n)\r\necho.\r\necho Done! Installer created: installer\\LMU-Pitwall-Setup-%s.exe\r\necho.\r\npause\r\n' \
+printf '@echo off\r\necho Building LMU Pitwall Installer...\r\necho.\r\nset "ISCC=C:\\Program Files\\Inno Setup 7\\ISCC.exe"\r\nif not exist "%%ISCC%%" set "ISCC=C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe"\r\nif not exist "%%ISCC%%" (\r\n    echo ERROR: Inno Setup not found.\r\n    echo Please install Inno Setup 7 from: https://jrsoftware.org/isdl.php\r\n    pause\r\n    exit /b 1\r\n)\r\n"%%ISCC%%" "%%~dp0installer\\lmu-pitwall-installer.iss"\r\nif errorlevel 1 (\r\n    echo.\r\n    echo ERROR: Installer build failed.\r\n    pause\r\n    exit /b 1\r\n)\r\necho.\r\necho Done! Installer created: installer\\LMU-Pitwall-Setup-%s.exe\r\necho.\r\npause\r\n' \
   "$VER" > "$DIST_DIR/build-installer.bat"
 
 # ── 5. Build Inno Setup installer (.exe) via Wine ──────────────────────────

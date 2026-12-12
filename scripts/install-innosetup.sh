@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup: installs Inno Setup 6 under Wine so release.sh can build the
+# One-time setup: installs Inno Setup 7 under Wine so release.sh can build the
 # Windows installer on Linux without WSL or a Windows machine.
 #
 # Usage: ./scripts/install-innosetup.sh
@@ -22,10 +22,12 @@
 # LMU-Pitwall-Setup-x.x.x.exe alongside the standalone lmu-pitwall.exe.
 set -euo pipefail
 
-ISCC="$HOME/.wine/drive_c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+# Inno Setup 7 ships separate 64- and 32-bit installers; the 64-bit one installs
+# into "Program Files" (no "(x86)") of the default 64-bit Wine prefix.
+ISCC="$HOME/.wine/drive_c/Program Files/Inno Setup 7/ISCC.exe"
 CACHE_DIR="$HOME/.cache/lmu-pitwall"
-INSTALLER_EXE="$CACHE_DIR/innosetup-installer.exe"
-INNOSETUP_URL="https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe"
+INSTALLER_EXE="$CACHE_DIR/innosetup-7.1.1-x64.exe"
+INNOSETUP_URL="https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe"
 
 # ── Pre-flight ─────────────────────────────────────────────────────────────
 if ! command -v wine >/dev/null 2>&1; then
@@ -62,7 +64,7 @@ if [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
   fi
 fi
 
-echo "=== Installing Inno Setup 6 under Wine ==="
+echo "=== Installing Inno Setup 7 under Wine ==="
 echo ""
 
 # ── Download ──────────────────────────────────────────────────────────────

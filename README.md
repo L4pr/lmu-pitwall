@@ -93,6 +93,30 @@ A single port handles both WebSocket upgrades and static file serving. The React
 
 ## Building from Source
 
+### On Windows
+
+Needs [Node.js](https://nodejs.org), [Rust](https://rustup.rs), Python 3 (for the version bump) and [Inno Setup 7](https://jrsoftware.org/isdl.php) (for the installer). Then, from the repo folder:
+
+```powershell
+scripts\release.cmd
+```
+
+This bumps the patch version, builds the dashboard, builds the statically linked `lmu-pitwall.exe` with the dashboard embedded, and compiles the installer:
+
+- `dist\lmu-pitwall.exe` — standalone
+- `dist\installer\LMU-Pitwall-Setup-X.X.X.exe` — installer
+
+`release.cmd` runs `scripts\release.ps1` with the execution policy bypassed, so it also works where PowerShell scripts are blocked.
+
+| Option | Effect |
+|--------|--------|
+| `-NoBump` | Rebuild the current version |
+| `-Minor` / `-Major` | Bump the minor / major version instead of the patch |
+| `-NoInstaller` | Build the `.exe` only |
+| `-Iscc <path>` | Use this `ISCC.exe` (found automatically for Inno Setup 7 or 6) |
+
+### On Linux (cross-compiling)
+
 **Environment:** Bazzite (Fedora Atomic) or any Fedora-based system. A [distrobox](https://github.com/89luca89/distrobox) container works well for keeping the toolchain isolated.
 
 **One-time setup:**
@@ -129,7 +153,7 @@ This script bumps the patch version, builds the React dashboard, cross-compiles 
 
 **Installer build (one-time setup):**
 
-To produce `LMU-Pitwall-Setup-X.X.X.exe`, install Wine and Inno Setup 6 once:
+To produce `LMU-Pitwall-Setup-X.X.X.exe`, install Wine and Inno Setup 7 once:
 
 ```bash
 sudo dnf install wine
@@ -146,7 +170,7 @@ After that, `release.sh` automatically builds both the standalone `.exe` and the
 | Frontend | React + TypeScript — widget-based layout with drag & drop |
 | Cross-compilation | `cargo-zigbuild` — Windows `.exe` from Linux, no MinGW required |
 | Static embedding | `rust-embed` — React bundle baked into the binary |
-| Installer | Inno Setup 6 via Wine |
+| Installer | Inno Setup 7 via Wine |
 | LMU data sources | `LMU_Data` shared memory (100 Hz telemetry / 5 Hz scoring) + LMU REST API port 6397 |
 
 ## Design
