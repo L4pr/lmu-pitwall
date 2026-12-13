@@ -22,8 +22,6 @@ export interface PitStopEstimate {
   brake_ducts: number
   driver_swap: number
   penalties: number
-  /** Most LMU's random delays can add for the jobs in this stop (bridge adds it). */
-  random_delay_max?: number
 }
 
 /** Compounds this car can fit: the row's options minus "no change" and

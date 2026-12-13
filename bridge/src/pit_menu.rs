@@ -16,7 +16,6 @@ use crate::protocol::messages::{ClientCommand, PitMenuChange, PitMenuRow, PitSto
 const RECEIVE_URL: &str = "http://127.0.0.1:6397/rest/garage/PitMenu/receivePitMenu";
 const LOAD_URL: &str = "http://127.0.0.1:6397/rest/garage/PitMenu/loadPitMenu";
 const ESTIMATE_URL: &str = "http://127.0.0.1:6397/rest/strategy/pitstop-estimate";
-const REPAIR_AND_REFUEL_URL: &str = "http://127.0.0.1:6397/rest/garage/UIScreen/RepairAndRefuel";
 
 /// Handle `PitMenuGet` / `PitMenuSet` (blocking: call from `spawn_blocking`).
 pub fn handle(cmd: ClientCommand) -> ServerMessage {
@@ -56,19 +55,6 @@ fn state_from(menu: &Value, error: Option<String>, reply_to_set: bool) -> Server
         estimate: imp::estimate(),
         reply_to_set,
     }
-}
-
-/// The most LMU's random delays can add to this stop, from RepairAndRefuel's
-/// `pitStopTimes.times`: one delay per kind of job the stop includes. LMU's
-/// estimate leaves them out (a real stop took 41 s against 38.5 s estimated).
-pub fn random_delay_max(repair_and_refuel: &Value, est: &PitStopEstimate) -> f64 {
-    let times = repair_and_refuel.get("pitStopTimes").and_then(|p| p.get("times"));
-    let t = |key: &str| times.and_then(|t| t.get(key)).and_then(|v| v.as_f64()).filter(|v| *v > 0.0).unwrap_or(0.0);
-    let mut sum = 0.0;
-    if est.damage > 0.0 { sum += t("FixRandomDelay"); }
-    if est.fuel > 0.0 || est.ve > 0.0 { sum += t("FuelRandomDelay"); }
-    if est.tires > 0.0 { sum += t("RandomTireDelay"); }
-    sum
 }
 
 /// Parse LMU's pit stop estimate; `None` when it isn't an object.
@@ -132,7 +118,7 @@ pub fn apply_changes(menu: &mut Value, changes: &[PitMenuChange]) -> Result<(), 
 
 #[cfg(target_os = "windows")]
 mod imp {
-    use super::{apply_changes, Failure, ESTIMATE_URL, LOAD_URL, RECEIVE_URL, REPAIR_AND_REFUEL_URL};
+    use super::{apply_changes, Failure, ESTIMATE_URL, LOAD_URL, RECEIVE_URL};
     use crate::protocol::messages::{PitMenuChange, PitStopEstimate};
     use serde_json::Value;
     use std::time::Duration;
@@ -144,16 +130,7 @@ mod imp {
             .ok()?
             .into_json()
             .ok()?;
-        let mut est = super::estimate_from_json(v)?;
-        let rr: Option<Value> = ureq::get(REPAIR_AND_REFUEL_URL)
-            .timeout(Duration::from_secs(2))
-            .call()
-            .ok()
-            .and_then(|r| r.into_json().ok());
-        if let Some(rr) = rr {
-            est.random_delay_max = super::random_delay_max(&rr, &est);
-        }
-        Some(est)
+        super::estimate_from_json(v)
     }
 
     pub fn get() -> Result<Value, Failure> {
@@ -290,16 +267,5 @@ mod tests {
         assert_eq!(e.damage, 12.5);
         assert_eq!(e.total, 14.573);
         assert!(estimate_from_json(json!([1, 2])).is_none());
-    }
-
-    #[test]
-    fn random_delay_max_adds_one_delay_per_job_in_the_stop() {
-        let rr = json!({ "pitStopTimes": { "times": {
-            "FixRandomDelay": 5.0, "FuelRandomDelay": 2.0, "RandomTireDelay": 1.0 } } });
-        let est = |damage: f64, fuel: f64, tires: f64| PitStopEstimate { damage, fuel, tires, ..Default::default() };
-        assert_eq!(random_delay_max(&rr, &est(30.0, 4.0, 4.5)), 8.0);
-        assert_eq!(random_delay_max(&rr, &est(0.0, 4.0, 0.0)), 2.0);
-        assert_eq!(random_delay_max(&rr, &est(0.0, 0.0, 0.0)), 0.0);
-        assert_eq!(random_delay_max(&json!({}), &est(30.0, 4.0, 4.5)), 0.0);
     }
 }

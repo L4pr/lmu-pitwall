@@ -724,9 +724,6 @@ pub struct PitStopEstimate {
     #[serde(alias = "driverSwap")]
     pub driver_swap: f64,
     pub penalties: f64,
-    /// Not from LMU's estimate: the most LMU's random delays can add for the
-    /// jobs in this stop (pitStopTimes.times in RepairAndRefuel).
-    pub random_delay_max: f64,
 }
 
 /// Choose option `index` in the pit menu row called `name`.

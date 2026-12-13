@@ -315,7 +315,7 @@ function pctColor(p: number): string {
 
 /** LMU's own estimate of the stop for the current settings, plus the damage
  *  that drives the repair time. */
-function PitTimeCard({ estimate }: { estimate: PitStopEstimate | null }) {
+function PitTimeCard({ estimate, updating }: { estimate: PitStopEstimate | null; updating: boolean }) {
   const vs = useTelemetryStore((s) => s.vehicleStatus)
   // LMU's total is the time stopped in the box. Energy fills during refuelling,
   // so its time is not part of the total and isn't listed as an extra.
@@ -327,20 +327,17 @@ function PitTimeCard({ estimate }: { estimate: PitStopEstimate | null }) {
   const aero = vs.aero_damage >= 0 ? Math.round(vs.aero_damage * 100) : null
   const susp = vs.suspension_damage.map((v) => (v >= 0 ? Math.round(v * 100) : null))
   const hasSusp = susp.some((v) => v !== null)
-  // LMU's estimate leaves out its random delays; show the range they span.
-  const delay = estimate?.random_delay_max ?? 0
-  const timeText = !estimate ? '—'
-    : delay > 0.05 ? `${estimate.total.toFixed(0)}–${(estimate.total + delay).toFixed(0)} s`
-    : `${estimate.total.toFixed(1)} s`
 
   return (
-    <Card title="Time stopped in the box" right={<Small>LMU&apos;s estimate up to its maximum random delay</Small>}>
+    <Card title="Time stopped in the box" right={<Small>LMU&apos;s own estimate for these settings</Small>}>
       <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 130 }}>
-          <Big color={colors.primary}>{timeText}</Big>
-          {parts.map(([k, v]) => <Small key={k}>{k} {v.toFixed(1)} s</Small>)}
-          {delay > 0.05 && <Small>Random delay up to {delay.toFixed(0)} s</Small>}
-          {estimate && parts.length === 0 && <Small>Nothing selected</Small>}
+          {/* While taps are on their way, LMU's numbers are for the old settings. */}
+          <Big color={updating ? colors.textMuted : colors.primary}>{estimate ? `${estimate.total.toFixed(1)} s` : '—'}</Big>
+          {updating
+            ? <Small>Updating…</Small>
+            : parts.map(([k, v]) => <Small key={k}>{k} {v.toFixed(1)} s</Small>)}
+          {!updating && estimate && parts.length === 0 && <Small>Nothing selected</Small>}
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
           <Small>Damage</Small>
@@ -421,7 +418,7 @@ export default function PitStrategy({ onClose }: { onClose: () => void }) {
             <div style={{ flex: '1 1 440px', display: 'flex', flexDirection: 'column', gap: 12 }}>
               <FuelCard rows={rows} disabled={disabled} />
               {damage && <RepairCard row={damage} disabled={disabled} />}
-              <PitTimeCard estimate={estimate} />
+              <PitTimeCard estimate={estimate} updating={pending} />
             </div>
           )}
         </div>
