@@ -209,6 +209,11 @@ impl LapFlagsLog {
     }
 }
 
+/// Failed RepairAndRefuel fetches in a row (2 s apart) after which the damage
+/// figures are cleared instead of kept: one slow answer shouldn't blank them,
+/// a menu or a closed game should.
+const WEARABLES_STALE_AFTER: u32 = 3;
+
 /// Pick the world position to publish for one car.
 ///
 /// `scoring` is what the car's scoring row says; `telemetry` is the same
@@ -571,6 +576,8 @@ async fn task_polling(
     let (wearables_tx, mut wearables_rx) = tokio::sync::mpsc::channel::<garage_api::WearablesSnapshot>(4);
     // Guard: skip tick if a wearables fetch is already in flight.
     let wearables_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // Consecutive failed wearables fetches; see WEARABLES_STALE_AFTER.
+    let wearables_failures = Arc::new(std::sync::atomic::AtomicU32::new(0));
 
     // Channel for weather forecast fetch results.
     let (forecast_tx, mut forecast_rx) = tokio::sync::mpsc::channel::<Vec<garage_api::WeatherForecastNode>>(4);
@@ -777,9 +784,15 @@ async fn task_polling(
                     let tx = wearables_tx.clone();
                     let flag = wearables_in_flight.clone();
                     flag.store(true, Ordering::Relaxed);
+                    let failures = wearables_failures.clone();
                     tokio::task::spawn_blocking(move || {
                         if let Some(w) = garage_api::fetch_wearables() {
+                            failures.store(0, Ordering::Relaxed);
                             let _ = tx.blocking_send(w);
+                        } else if failures.fetch_add(1, Ordering::Relaxed) + 1 == WEARABLES_STALE_AFTER {
+                            // LMU stopped answering (menu, loading, crash): drop the
+                            // old damage figures rather than show them as current.
+                            let _ = tx.blocking_send(garage_api::WearablesSnapshot::default());
                         }
                         flag.store(false, Ordering::Relaxed);
                     });

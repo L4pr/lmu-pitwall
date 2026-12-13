@@ -16,13 +16,60 @@ import type { ConnectionStatus } from '../hooks/useWebSocket'
 // Lap history
 // ---------------------------------------------------------------------------
 
-interface LapTracking {
+export interface LapTracking {
   prevTotalLaps: number
   prevPlayerId: number
-  /** LMU said the lap being driven is invalid at some point during it. */
+  /** LMU kept saying the lap being driven is invalid for INVALID_HOLD_SEC. */
   curLapInvalid: boolean
   /** The lap being driven started in the pits (an outlap). */
   curLapFromPits: boolean
+  /** Since when (telemetry ET) LMU's invalid flag has been on without a break; null = off. */
+  flagOnSince: number | null
+  /** Same for "lap counts but not its time" (scoring session time). */
+  noTimeSince: number | null
+  /** Last telemetry ET at which LMU's invalid flag was on (kept across laps). */
+  lastFlagOnEt: number | null
+  /** count_lap_flag of the previous scoring update. */
+  lastCountFlag: number | null
+}
+
+/**
+ * How long LMU must keep the lap being driven marked invalid before the live
+ * lap time turns red. Running wide shows a track-limits warning that can set
+ * the flag for a while without costing the lap.
+ */
+export const INVALID_HOLD_SEC = 3
+
+/**
+ * Whether a finished lap was invalid is decided at the line: LMU's flag must
+ * still be on when the lap ends (it clears the flag itself, at the line). A
+ * warning LMU took back during the lap doesn't count. Seconds either side of
+ * the line that a flag reading still belongs to the lap that ended.
+ */
+const LINE_WINDOW_SEC = 0.5
+
+const freshLap = (prev: LapTracking | null, prevTotalLaps: number, prevPlayerId: number, fromPits: boolean): LapTracking => ({
+  prevTotalLaps, prevPlayerId, curLapInvalid: false, curLapFromPits: fromPits, flagOnSince: null, noTimeSince: null,
+  lastFlagOnEt: prev?.lastFlagOnEt ?? null, lastCountFlag: prev?.lastCountFlag ?? null,
+})
+
+/** Follow one on/off signal; returns the new "on since" and whether it has held long enough. */
+function hold(on: boolean, since: number | null, now: number): [number | null, boolean] {
+  if (!on) return [null, false]
+  const start = since ?? now
+  return [start, now - start >= INVALID_HOLD_SEC]
+}
+
+/**
+ * The lap that just ended at `lineEt` was invalid: LMU's invalid flag was
+ * still on at the line, or LMU wasn't counting the lap's time just before it
+ * (an outlap isn't counted either, so that one is left out).
+ */
+export function invalidAtLine(tr: LapTracking, lineEt: number, countFlagBefore: number | null): boolean {
+  const flagAtLine = tr.lastFlagOnEt !== null && lineEt > 0
+    && Math.abs(tr.lastFlagOnEt - lineEt) <= LINE_WINDOW_SEC
+  const timeNotCounted = countFlagBefore === 1 && !tr.curLapFromPits
+  return flagAtLine || timeNotCounted
 }
 
 export interface LapEntry {
@@ -318,7 +365,7 @@ export const useTelemetryStore = create<TelemetryStore>((set, get) => ({
   versionInfo: null,
   lapHistory: [],
   weatherHistory: [],
-  _lapTracking: { prevTotalLaps: -1, prevPlayerId: -1, curLapInvalid: false, curLapFromPits: false },
+  _lapTracking: freshLap(null, -1, -1, false),
   _weatherSessionKey: '',
 
   setConnection: (status) =>
@@ -368,11 +415,17 @@ export const useTelemetryStore = create<TelemetryStore>((set, get) => ({
             pit_limiter: msg.pit_limiter ?? false,
             lap_invalidated: msg.lap_invalidated ?? false,
           },
-          // Remember an invalidation for the lap in progress: LMU clears its flag
-          // at the line, before the scoring update that completes the lap.
-          ...(msg.lap_invalidated && !get()._lapTracking.curLapInvalid
-            ? { _lapTracking: { ...get()._lapTracking, curLapInvalid: true } }
-            : {}),
+          // The live lap turns red once the flag has stayed on (INVALID_HOLD_SEC).
+          // The last time the flag was on is kept for the verdict at the line:
+          // LMU clears its flag there, before the scoring update that completes
+          // the lap.
+          ...(() => {
+            const tr = get()._lapTracking
+            const [since, held] = hold(!!msg.lap_invalidated, tr.flagOnSince, msg.current_et)
+            const lastOn = msg.lap_invalidated ? msg.current_et : tr.lastFlagOnEt
+            if (since === tr.flagOnSince && lastOn === tr.lastFlagOnEt && !(held && !tr.curLapInvalid)) return {}
+            return { _lapTracking: { ...tr, flagOnSince: since, lastFlagOnEt: lastOn, curLapInvalid: tr.curLapInvalid || held } }
+          })(),
         })
         break
 
@@ -385,13 +438,17 @@ export const useTelemetryStore = create<TelemetryStore>((set, get) => ({
             const { prevTotalLaps, prevPlayerId } = tracking
             // LMU stops counting the time of a lap it invalidated (flag 1). An
             // outlap gets that too, so it only counts on a lap started on track.
-            if (player.count_lap_flag === 1 && !tracking.curLapFromPits && !tracking.curLapInvalid) {
-              tracking = { ...tracking, curLapInvalid: true }
+            {
+              const [since, held] = hold(player.count_lap_flag === 1 && !tracking.curLapFromPits, tracking.noTimeSince, msg.session_time)
+              if (since !== tracking.noTimeSince || (held && !tracking.curLapInvalid)) {
+                tracking = { ...tracking, noTimeSince: since, curLapInvalid: tracking.curLapInvalid || held }
+              }
             }
+            const countFlagBefore = tracking.lastCountFlag
             if (player.id !== prevPlayerId || player.total_laps < prevTotalLaps) {
               // New session or player reset: clear history
               lapHistory = []
-              tracking = { prevTotalLaps: player.total_laps, prevPlayerId: player.id, curLapInvalid: false, curLapFromPits: player.in_pits }
+              tracking = freshLap(null, player.total_laps, player.id, player.in_pits)
             } else if (player.total_laps > prevTotalLaps) {
               // A lap was completed — prevTotalLaps is the just-completed lap number
               const s1 = player.last_sector1
@@ -404,13 +461,22 @@ export const useTelemetryStore = create<TelemetryStore>((set, get) => ({
                 s1,
                 s2,
                 s3,
-                invalid: tracking.curLapInvalid,
+                invalid: invalidAtLine(tracking, player.lap_start_et, countFlagBefore),
               }
               lapHistory = [...lapHistory, entry]
-              tracking = { prevTotalLaps: player.total_laps, prevPlayerId: player.id, curLapInvalid: false, curLapFromPits: player.in_pits }
+              tracking = freshLap(tracking, player.total_laps, player.id, player.in_pits)
             } else if (player.in_pits && !tracking.curLapFromPits) {
               // Into the pits mid-lap: the lap out of them is an outlap.
               tracking = { ...tracking, curLapFromPits: true }
+            }
+            if (tracking.lastCountFlag !== (player.count_lap_flag ?? null)) {
+              tracking = { ...tracking, lastCountFlag: player.count_lap_flag ?? null }
+            }
+            // LMU's own best lap is the final word: a lap it took as its best
+            // was valid, whatever the flags said.
+            const last = lapHistory[lapHistory.length - 1]
+            if (last?.invalid && last.lapTime > 0 && Math.abs(player.best_lap_time - last.lapTime) < 0.0005) {
+              lapHistory = [...lapHistory.slice(0, -1), { ...last, invalid: false }]
             }
           }
 

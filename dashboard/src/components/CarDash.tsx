@@ -20,6 +20,7 @@ import { tempColorC, brakeColorC } from '../utils/tireColors'
 import type { TireData, VehicleScoring } from '../types/telemetry'
 import PitStrategy from './PitStrategy'
 import { LapDeltaTracker } from '../utils/lapDelta'
+import { GapTracker } from '../utils/gapTracker'
 import { isValidLapTime } from '../utils/fuelMath'
 
 const W = 1400
@@ -60,18 +61,35 @@ function fmtDuration(seconds: number): string {
 // ─── gaps ───────────────────────────────────────────────────────────────────
 
 /**
- * Gap from `front` to `back` (back is behind): "+1.23", or "+1L" when a lap
- * or more down. Races use the timing gap; other sessions compare best laps.
+ * Gap from `front` to `back` (back is behind): seconds, or "1L" when a lap or
+ * more down. Races use the live gap on track (see GapTracker), falling back on
+ * LMU's timing while that isn't measured yet; other sessions compare best laps.
  */
-function gapBetween(front: VehicleScoring | undefined, back: VehicleScoring | undefined, isRace: boolean): number | string | null {
+function gapBetween(front: VehicleScoring | undefined, back: VehicleScoring | undefined, isRace: boolean, live: GapTracker): number | string | null {
   if (!front || !back) return null
   if (isRace) {
-    const laps = back.laps_behind_leader - front.laps_behind_leader
-    if (laps > 0) return `${laps}L`
-    return back.time_behind_leader - front.time_behind_leader
+    const g = live.gap(front.id, back.id)
+    if (g !== null) return g
+    if (back.laps_behind_leader !== front.laps_behind_leader) return null
+    const t = back.time_behind_leader - front.time_behind_leader
+    return t >= 0 ? t : null
   }
   if (front.best_lap_time <= 0 || back.best_lap_time <= 0) return null
   return back.best_lap_time - front.best_lap_time
+}
+
+/** A GapTracker fed with every scoring update while the dash is open. */
+function useGapTracker(): GapTracker {
+  const [tracker] = useState(() => new GapTracker())
+  useEffect(() => {
+    const feed = (s: ReturnType<typeof useTelemetryStore.getState>) =>
+      tracker.update(s.scoring.vehicles, s.scoring.session_time, s.session.track_length)
+    feed(useTelemetryStore.getState())
+    return useTelemetryStore.subscribe((s, old) => {
+      if (s.scoring !== old.scoring) feed(s)
+    })
+  }, [tracker])
+  return tracker
 }
 
 function fmtGap(g: number | string | null, sign: '+' | '-'): string {
@@ -282,15 +300,6 @@ function CarDamage({ dents, tireColors, wear, flat, detached, partOff }: {
           {detached[i] && (
             <path d={`M ${x} ${y} L ${x + w} ${y + h} M ${x + w} ${y} L ${x} ${y + h}`} stroke={RED} strokeWidth={3} />
           )}
-          {!detached[i] && wear[i] !== null && (
-            <g>
-              <rect x={x + 3} y={y + h / 2 - 19} width={w - 6} height={38} rx={6} fill="#000" fillOpacity={0.85} />
-              <text x={x + w / 2} y={y + h / 2 + 11} textAnchor="middle" fontFamily={fonts.heading}
-                fontSize={wear[i]! >= 99.5 ? 27 : 33} fontWeight={700} fill={wearColor(wear[i]!)}>
-                {Math.round(wear[i]!)}
-              </text>
-            </g>
-          )}
         </g>
       ))}
 
@@ -315,13 +324,25 @@ function CarDamage({ dents, tireColors, wear, flat, detached, partOff }: {
         <rect x={-102} y={174} width={6} height={36} rx={2} fill={wing} />
         <rect x={96} y={174} width={6} height={36} rx={2} fill={wing} />
       </g>
+
+      {/* wear numbers last, so no body line runs through them */}
+      {wheels.map(([x, y, w, h], i) => !detached[i] && wear[i] !== null && (
+        <g key={`wear${i}`}>
+          <rect x={x + 3} y={y + h / 2 - 19} width={w - 6} height={38} rx={6} fill="#000" />
+          <text x={x + w / 2} y={y + h / 2 + 11} textAnchor="middle" fontFamily={fonts.heading}
+            fontSize={Math.round(wear[i]!) >= 100 ? 27 : 33} fontWeight={700} fill={wearColor(wear[i]!)}>
+            {Math.round(wear[i]!)}
+          </text>
+        </g>
+      ))}
     </g>
   )
 }
 
 /** Colour for the tread left: white while fine, yellow when getting worn, red when nearly gone. */
 function wearColor(pct: number): string {
-  return pct >= 40 ? WHITE : pct >= 20 ? YELLOW : RED
+  const p = Math.round(pct)
+  return p >= 40 ? WHITE : p >= 20 ? YELLOW : RED
 }
 
 /** Tyre temperature (big) and brake temperature (below) for one corner. */
@@ -412,10 +433,17 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
     () => [...scoring.vehicles].sort((a, b) => a.position - b.position),
     [scoring.vehicles],
   )
-  const meIdx = sorted.findIndex((v) => v.id === scoring.player_vehicle_id)
-  const me = meIdx >= 0 ? sorted[meIdx] : undefined
-  const ahead = meIdx > 0 ? sorted[meIdx - 1] : undefined
-  const behind = meIdx >= 0 ? sorted[meIdx + 1] : undefined
+  // Position, car ahead and car behind are all within your own class.
+  const meAll = sorted.find((v) => v.id === scoring.player_vehicle_id)
+  const myClass = useMemo(
+    () => (meAll ? sorted.filter((v) => v.vehicle_class === meAll.vehicle_class) : []),
+    [sorted, meAll],
+  )
+  const meIdx = myClass.findIndex((v) => v.id === scoring.player_vehicle_id)
+  const me = meIdx >= 0 ? myClass[meIdx] : undefined
+  const ahead = meIdx > 0 ? myClass[meIdx - 1] : undefined
+  const behind = meIdx >= 0 ? myClass[meIdx + 1] : undefined
+  const gaps = useGapTracker()
 
   const best = me?.best_lap_time ?? -1
   // No lap time of your own yet: show the best lap ever here (greyed) instead.
@@ -426,6 +454,8 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
   const invalid = t.lap_invalidated
   const lapHistory = useTelemetryStore((s) => s.lapHistory)
   const lastInvalid = lastLapInvalid(lapHistory, me?.total_laps ?? 0)
+  // Shown as invalid only once LMU has kept the flag on (see INVALID_HOLD_SEC).
+  const shownInvalid = useTelemetryStore((s) => s._lapTracking.curLapInvalid)
   const delta = best <= 0 ? null : invalid && ownDelta !== null ? ownDelta : t.delta_best
   const predicted = delta === null ? -1 : best + delta
   // Time into this lap; it runs whether the lap counts or not.
@@ -444,8 +474,11 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
   const limiter = t.rpm_pct >= 0.98
   const tires = t.tires
   const tireColors = (tires ?? []).map((x) => tempColorC(x.carcass_temp))
-  // While a teammate drives LMU may send no wear (all 0): show no numbers then.
-  const noWear = !tires || (scoring.spectating && tires.every((x) => x.wear === 0))
+  // All four at exactly 0 is no data (no car yet, or a teammate driving), not
+  // four worn-out tyres: show no numbers then.
+  const noWear = !tires || tires.every((x) => x.wear === 0)
+  // The colour follows the number shown: a leftover 0.0002 is "0%", grey.
+  const aeroPct = vs.aero_damage >= 0 ? Math.round(vs.aero_damage * 100) : null
   const wearPct = [0, 1, 2, 3].map((i) => (noWear ? null : tires![i].wear * 100))
   const tempFmt = (c: number) => Math.round(settings.toDisplayTemp(c)).toString()
 
@@ -507,15 +540,15 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
 
         {/* ── left: timing ── */}
         <Label x={70} y={170}>PREDICTED LAPTIME</Label>
-        <Value x={70} y={250} size={92}>{fmtDashLap(predicted)}</Value>
+        <Value x={70} y={250} size={92} color={shownInvalid ? RED : WHITE}>{fmtDashLap(predicted)}</Value>
 
-        {invalid && (
+        {shownInvalid && (
           <Value x={460} y={170} size={30} anchor="end" color={RED}>INVALID</Value>
         )}
 
         <Label x={70} y={310}>LAP TIME</Label>
         <Label x={290} y={310}>LAST LAP</Label>
-        <Value x={70} y={370} size={56} color={invalid ? RED : WHITE}>{fmtDashLap(lapTime)}</Value>
+        <Value x={70} y={370} size={56} color={shownInvalid ? RED : WHITE}>{fmtDashLap(lapTime)}</Value>
         <Value x={290} y={370} size={56} color={lastInvalid ? RED : WHITE}>{fmtDashLap(me?.last_lap_time ?? -1)}</Value>
 
         <Label x={70} y={430}>{trackBest !== null ? 'TRACK BEST' : 'BEST LAP'}</Label>
@@ -526,9 +559,9 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
         </Value>
 
         {([
-          ['BHD', fmtGap(gapBetween(me, behind, isRace), '+'), 85],
-          ['AHD', fmtGap(gapBetween(ahead, me, isRace), '-'), 215],
-          ['POS', me ? String(me.position) : '-', 335],
+          ['BHD', fmtGap(gapBetween(me, behind, isRace, gaps), '+'), 85],
+          ['AHD', fmtGap(gapBetween(ahead, me, isRace, gaps), '-'), 215],
+          ['POS', me ? String(meIdx + 1) : '-', 335],
           ['LAP', me ? String(me.total_laps + 1) : '-', 435],
         ] as const).map(([label, value, x]) => (
           <g key={label}>
@@ -566,10 +599,10 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
           </g>
         )}
         {/* Shown whenever LMU sends it (0 % included); -1 means no data. */}
-        {vs.aero_damage >= 0 && (
+        {aeroPct !== null && (
           <Value x={1155} y={705} size={32} anchor="middle"
-            color={vs.aero_damage > 0.3 ? RED : vs.aero_damage > 0 ? ORANGE : '#9ca3af'}>
-            {`AERO ${Math.round(vs.aero_damage * 100)}%`}
+            color={aeroPct > 30 ? RED : aeroPct > 0 ? ORANGE : '#9ca3af'}>
+            {`AERO ${aeroPct}%`}
           </Value>
         )}
 

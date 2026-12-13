@@ -3,6 +3,7 @@ import { useTelemetryStore } from '../../stores/telemetryStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { colors, fonts } from '../../styles/theme'
 import { estimateLapTime, isValidLapTime, veConsumptionPerLap } from '../../utils/fuelMath'
+import { lapsToFinish, raceProgress } from '../../utils/pitStrategy'
 
 function fuelBarColor(pct: number): string {
   if (pct < 0.20) return '#ef4444'
@@ -43,6 +44,7 @@ export default function FuelManager() {
   const pitDetected      = useTelemetryStore((s) => s.telemetry.fuel_pit_detected)
   const avgLapTimeFromBridge = useTelemetryStore((s) => s.telemetry.fuel_avg_lap_time)
   const sessionMinutes   = useTelemetryStore((s) => s.session.session_minutes)
+  const trackLength      = useTelemetryStore((s) => s.session.track_length)
   const sessionLaps      = useTelemetryStore((s) => s.session.session_laps)
   const historicalBest   = useTelemetryStore((s) => s.session.historical_best_lap)
   const sessionTime      = useTelemetryStore((s) => s.scoring.session_time)
@@ -100,18 +102,20 @@ export default function FuelManager() {
     : veAvailable === false
 
   // --- Total laps needed to finish the race ---
-  // Math.ceil handles the current partial lap; lapReserve is user-configurable.
-  const totalLapsNeeded: number | null = (() => {
-    if (!isValidLapTime(avgLapTime)) return null
-    if (sessionLaps > 0 && playerVeh !== null) {
-      // Lap-based session: exact remaining laps
-      return Math.max(0, sessionLaps - (playerVeh.total_laps ?? 0)) + lapReserve
-    }
-    if (sessionMinutes > 0 && remainingSec > 0) {
-      return Math.ceil(remainingSec / avgLapTime) + lapReserve
-    }
-    return null
-  })()
+  // In a timed race the finish waits for the overall leader to take the flag
+  // (see timedRaceCrossings); lapReserve is user-configurable.
+  const race = raceProgress({
+    isRace: (sessionType ?? '').toLowerCase().includes('race'),
+    timed: sessionLaps <= 0 && sessionMinutes > 0,
+    vehicles: scoring.vehicles,
+    myId: scoring.player_vehicle_id,
+    trackLength,
+    myLapTime: avgLapTime,
+  })
+  const lapsLeftFor = (reserve: number): number | null =>
+    sessionLaps > 0 && playerVeh === null ? null
+      : lapsToFinish({ avgLapTime, sessionLaps, laps: playerVeh?.total_laps ?? 0, remainingSec, lapReserve: reserve, race })
+  const totalLapsNeeded: number | null = lapsLeftFor(lapReserve)
 
   // --- VE refuel: latched at lap crossings to prevent intra-lap drift ---
   const latchRef = useRef<{
@@ -232,6 +236,7 @@ export default function FuelManager() {
 
   const raceLapsRemaining: number | null = (() => {
     if (sessionLaps > 0) return sessionLaps - (playerVeh?.total_laps ?? 0)
+    if (race && isValidLapTime(avgLapTime)) return lapsLeftFor(0)
     if (remainingSec > 0 && isValidLapTime(avgLapTime)) return remainingSec / avgLapTime
     return null
   })()
@@ -279,7 +284,12 @@ export default function FuelManager() {
 
     // Laps needed after pitting at L (+1 for post-flag lap in time-based sessions)
     let lapsAfterPit: number
-    if (sessionLaps > 0) {
+    const toFinish = race ? lapsLeftFor(0) : null
+    if (toFinish !== null && race) {
+      // Timed race: the line crossings left (see timedRaceCrossings) minus the
+      // ones before the stop.
+      lapsAfterPit = Math.max(0, toFinish + race.myFrac - lapsToL) + lapReserve
+    } else if (sessionLaps > 0) {
       const remaining = sessionLaps - ((playerVeh?.total_laps ?? 0) + lapsToL)
       lapsAfterPit = Math.max(0, remaining) + lapReserve
     } else {
