@@ -394,6 +394,28 @@ pub enum ServerMessage {
         reply_to_set: bool,
     },
 
+    /// Reply to every `spotify_*` command: Spotify on the PC as it is now.
+    SpotifyState {
+        /// A Client ID has been saved.
+        setup: bool,
+        /// Logged in (a refresh token is saved).
+        connected: bool,
+        /// Spotify display name of the logged-in account.
+        user: Option<String>,
+        client_id: Option<String>,
+        /// The address to enter as Redirect URI in the Spotify app.
+        redirect_uri: String,
+        /// What's playing; None when nothing is.
+        playing: Option<SpotifyNow>,
+        /// Volume of the device playing, 0–100.
+        volume: Option<u8>,
+        /// No Spotify app found to play on (Spotify isn't open on the PC).
+        no_device: bool,
+        /// Recent playlists, only in the reply to `spotify_playlists`.
+        playlists: Option<Vec<SpotifyPlaylist>>,
+        error: Option<String>,
+    },
+
     // -----------------------------------------------------------------------
     // Race Engineer responses
     // -----------------------------------------------------------------------
@@ -664,6 +686,27 @@ pub enum ClientCommand {
     PitMenuSet { changes: Vec<PitMenuChange> },
 
     // -----------------------------------------------------------------------
+    // Spotify commands (Spotify Web API, see spotify/)
+    // -----------------------------------------------------------------------
+    /// What's playing now.
+    SpotifyGet,
+    /// What's playing plus the recent playlists.
+    SpotifyPlaylists,
+    /// Save the Client ID of the user's Spotify app.
+    SpotifySetup { client_id: String },
+    /// Open the Spotify login in the PC's browser.
+    SpotifyConnect,
+    /// Forget the login (the Client ID stays).
+    SpotifyDisconnect,
+    /// `play`, `pause`, `next` or `previous`.
+    SpotifyControl { action: String },
+    SpotifyVolume { percent: u8 },
+    /// Start a playlist (Spotify URI) on the PC.
+    SpotifyPlay { uri: String },
+    /// Open the Spotify app on the PC.
+    SpotifyLaunch,
+
+    // -----------------------------------------------------------------------
     // Fuel Calculator commands
     // -----------------------------------------------------------------------
     /// Request available track/car combinations from the PostRace DB.
@@ -710,6 +753,25 @@ pub struct PitMenuRow {
     /// Options LMU marks as not usable for this car (text says "invalid"/"unavailable").
     #[serde(default)]
     pub unusable: Vec<bool>,
+}
+
+/// The song Spotify is playing.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SpotifyNow {
+    pub title: String,
+    pub artist: String,
+    pub cover: Option<String>,
+    /// Name of the playlist it plays from, when known.
+    pub context_name: Option<String>,
+    pub is_playing: bool,
+}
+
+/// A playlist tile on the music screen.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SpotifyPlaylist {
+    pub uri: String,
+    pub name: String,
+    pub cover: Option<String>,
 }
 
 /// Seconds per pit job, from LMU's `/rest/strategy/pitstop-estimate`.

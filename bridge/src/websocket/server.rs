@@ -392,6 +392,15 @@ fn dispatch_command(cmd: ClientCommand) -> ServerMessage {
         ClientCommand::PitMenuGet | ClientCommand::PitMenuSet { .. } => {
             crate::pit_menu::handle(cmd)
         }
+        ClientCommand::SpotifyGet
+        | ClientCommand::SpotifyPlaylists
+        | ClientCommand::SpotifySetup { .. }
+        | ClientCommand::SpotifyConnect
+        | ClientCommand::SpotifyDisconnect
+        | ClientCommand::SpotifyControl { .. }
+        | ClientCommand::SpotifyVolume { .. }
+        | ClientCommand::SpotifyPlay { .. }
+        | ClientCommand::SpotifyLaunch => crate::spotify::handle(cmd),
         _ => post_race_handle(cmd),
     }
 }

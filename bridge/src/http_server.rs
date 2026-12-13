@@ -111,6 +111,22 @@ async fn handle_http(mut stream: TcpStream, port: u16) -> Result<()> {
         return Ok(());
     }
 
+    // Spotify login: the browser on this PC comes back here with the code.
+    if path == "/spotify/callback" {
+        let query = request_str
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|target| target.split_once('?').map(|(_, q)| q.to_string()))
+            .unwrap_or_default();
+        let result = tokio::task::spawn_blocking(move || crate::spotify::finish_login(&query))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+        let page = crate::spotify::callback_page(&result);
+        send_response(&mut stream, 200, "text/html; charset=utf-8", page.as_bytes(), &[]).await?;
+        return Ok(());
+    }
+
     // API routes
     if path == "/api/network-info" {
         let ip = get_local_ip().unwrap_or_else(|| "unknown".to_string());

@@ -19,6 +19,7 @@ import { fonts } from '../styles/theme'
 import { tempColorC, brakeColorC } from '../utils/tireColors'
 import type { TireData, VehicleScoring } from '../types/telemetry'
 import PitStrategy from './PitStrategy'
+import SpotifyScreen from './SpotifyScreen'
 import { LapDeltaTracker } from '../utils/lapDelta'
 import { GapTracker } from '../utils/gapTracker'
 import { isValidLapTime } from '../utils/fuelMath'
@@ -418,6 +419,8 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
 
   // The STRATEGY button opens the pit strategy screen over the dash.
   const [strategyOpen, setStrategyOpen] = useState(false)
+  // The music button opens the Spotify screen over the dash, the same way.
+  const [musicOpen, setMusicOpen] = useState(false)
 
   // Tap anywhere: show the exit / fullscreen buttons for a few seconds.
   const [showControls, setShowControls] = useState(false)
@@ -611,6 +614,18 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
           {(scoring.session_type || 'NO SESSION').toUpperCase()}
         </Value>
         <g
+          onClick={(e) => { e.stopPropagation(); setMusicOpen(true) }}
+          style={{ cursor: 'pointer' }}
+        >
+          <rect x={390} y={728} width={130} height={62} rx={10} fill="#111" stroke={YELLOW} strokeWidth={3} />
+          {/* A music note: two stems joined by a beam, with round heads. */}
+          <g fill={YELLOW}>
+            <path d="M440 744 L484 736 L484 774 L478 774 L478 746 L446 752 L446 780 L440 780 Z" />
+            <ellipse cx={433} cy={780} rx={10} ry={8} />
+            <ellipse cx={471} cy={774} rx={10} ry={8} />
+          </g>
+        </g>
+        <g
           onClick={(e) => { e.stopPropagation(); setStrategyOpen(true) }}
           style={{ cursor: 'pointer' }}
         >
@@ -633,7 +648,16 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
         </div>
       )}
 
-      {showControls && !strategyOpen && (
+      {musicOpen && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{ position: 'fixed', inset: 0, background: '#0f0f0f', display: 'flex', overflow: 'hidden' }}
+        >
+          <SpotifyScreen onClose={() => setMusicOpen(false)} />
+        </div>
+      )}
+
+      {showControls && !strategyOpen && !musicOpen && (
         <div style={{ position: 'fixed', top: 12, left: 12, display: 'flex', gap: 8 }}>
           <button
             onClick={(e) => { e.stopPropagation(); onExit() }}

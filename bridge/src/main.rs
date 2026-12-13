@@ -17,6 +17,7 @@ mod protocol;
 mod race_engineer;
 mod rest_api;
 mod shared_memory;
+mod spotify;
 mod websocket;
 
 use std::sync::Arc;
@@ -1453,6 +1454,9 @@ async fn main() -> Result<()> {
             task_broadcaster(state, ws, tel_fps, scoring_fps, all_drivers_tx, engineer_svc).await
         });
     }
+
+    // The Spotify login comes back to this port.
+    spotify::set_port(port);
 
     // Combined HTTP + WebSocket server
     {

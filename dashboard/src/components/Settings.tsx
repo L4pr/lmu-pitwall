@@ -6,6 +6,7 @@ import { bridgeHttpBase } from '../utils/bridge'
 import { useWakeLockStatus } from '../hooks/useWakeLock'
 import { useTelemetryStore } from '../stores/telemetryStore'
 import { fmtLap } from '../utils/lapFormat'
+import { useSpotifyStore } from '../stores/spotifyStore'
 
 interface Props {
   open: boolean
@@ -346,6 +347,8 @@ export default function Settings({ open, onClose }: Props) {
             </p>
           </Section>
 
+          <SpotifySection />
+
           {/* Performance */}
           <Section title="Performance">
             <Row label="FPS Limit">
@@ -643,6 +646,99 @@ export default function Settings({ open, onClose }: Props) {
       </div>
 
     </>
+  )
+}
+
+// ---------- Spotify ----------
+
+/** One-time Spotify setup. The login itself opens in the browser on the PC. */
+function SpotifySection() {
+  const state = useSpotifyStore((s) => s.state)
+  const send = useSpotifyStore((s) => s.send)
+  const [clientId, setClientId] = useState('')
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => { send({ command: 'spotify_get' }) }, [send])
+  useEffect(() => { if (state?.client_id) setClientId(state.client_id) }, [state?.client_id])
+
+  // Check for the login finishing on the PC while this section is open.
+  const waitingForLogin = !!state?.setup && !state.connected
+  useEffect(() => {
+    if (!waitingForLogin) return
+    const id = setInterval(() => send({ command: 'spotify_get' }), 3000)
+    return () => clearInterval(id)
+  }, [waitingForLogin, send])
+
+  const redirect = state?.redirect_uri ?? ''
+  const copy = () => {
+    navigator.clipboard?.writeText(redirect).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }, () => {})
+  }
+  const text: React.CSSProperties = { fontFamily: fonts.body, fontSize: 15, color: colors.textMuted, margin: 0, lineHeight: 1.45 }
+  const button = (primary: boolean): React.CSSProperties => ({
+    background: primary ? colors.primary : colors.border,
+    color: primary ? '#000' : colors.text,
+    fontFamily: fonts.body,
+    fontSize: 15,
+    padding: '6px 14px',
+    border: 'none',
+    borderRadius: 4,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+  })
+
+  return (
+    <Section title="Spotify">
+      {!state ? (
+        <p style={text}>Asking the bridge…</p>
+      ) : state.connected ? (
+        <Row label={`Connected${state.user ? ` as ${state.user}` : ''}`}>
+          <button onClick={() => send({ command: 'spotify_disconnect' })} style={button(false)}>Disconnect</button>
+        </Row>
+      ) : (
+        <>
+          <p style={text}>
+            Control Spotify on the PC from the music button on the Car Dash. Needs Spotify Premium. Once only:
+          </p>
+          <p style={text}>
+            1. On <span style={{ color: colors.text }}>developer.spotify.com/dashboard</span>, create an app. Tick
+            “Web API” and add this Redirect URI:
+          </p>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <input readOnly value={redirect} onFocus={(e) => e.target.select()} style={{ ...inputStyle, flex: 1, width: 'auto' }} />
+            {navigator.clipboard && (
+              <button onClick={copy} style={button(false)}>{copied ? 'Copied' : 'Copy'}</button>
+            )}
+          </div>
+          <p style={text}>2. Paste the app’s Client ID here:</p>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <input
+              value={clientId}
+              onChange={(e) => setClientId(e.target.value)}
+              placeholder="Client ID"
+              style={{ ...inputStyle, flex: 1, width: 'auto' }}
+            />
+            <button
+              onClick={() => send({ command: 'spotify_setup', client_id: clientId.trim() })}
+              disabled={!clientId.trim() || clientId.trim() === state.client_id}
+              style={{ ...button(false), opacity: !clientId.trim() || clientId.trim() === state.client_id ? 0.5 : 1 }}
+            >
+              Save
+            </button>
+          </div>
+          <p style={text}>3. Connect, then log in to Spotify in the browser that opens on the PC.</p>
+          <div>
+            <button
+              onClick={() => send({ command: 'spotify_connect' })}
+              disabled={!state.setup}
+              style={{ ...button(true), opacity: state.setup ? 1 : 0.5 }}
+            >
+              Connect
+            </button>
+          </div>
+        </>
+      )}
+      {state?.error && <p style={{ ...text, color: colors.accent }}>{state.error}</p>}
+    </Section>
   )
 }
 

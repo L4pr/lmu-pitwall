@@ -4,6 +4,7 @@ import { useTelemetryStore } from '../stores/telemetryStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { bridgeWsUrl } from '../utils/bridge'
 import { usePitMenuStore } from '../stores/pitMenuStore'
+import { useSpotifyStore, type SpotifyState } from '../stores/spotifyStore'
 import type { PitMenuRow, PitStopEstimate } from '../utils/pitMenu'
 import type { ServerMessage } from '../types/telemetry'
 
@@ -72,6 +73,12 @@ export function useWebSocket() {
             estimate: m.estimate ?? null,
             replyToSet: !!m.reply_to_set,
           })
+          return
+        }
+        if (m.type === 'SpotifyState') {
+          const { type: _type, ...state } = msg as unknown as SpotifyState & { type: string }
+          void _type
+          useSpotifyStore.getState().receive(state)
           return
         }
         applyMessage(msg)
