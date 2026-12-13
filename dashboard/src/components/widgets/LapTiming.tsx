@@ -1,5 +1,6 @@
-import { useTelemetryStore } from '../../stores/telemetryStore'
+import { lastLapInvalid, useTelemetryStore } from '../../stores/telemetryStore'
 import { colors, fonts } from '../../styles/theme'
+import { useSettingsStore } from '../../stores/settingsStore'
 
 const purple = '#a855f7'
 
@@ -65,6 +66,8 @@ export default function LapTiming() {
   const currentEt   = useTelemetryStore((s) => s.telemetry.current_et)
   const lapStartEt  = useTelemetryStore((s) => s.telemetry.lap_start_et)
   const scoring     = useTelemetryStore((s) => s.scoring)
+  const invalidNow  = useTelemetryStore((s) => s.telemetry.lap_invalidated)
+  const lapHistory  = useTelemetryStore((s) => s.lapHistory)
 
   // Find player vehicle in scoring
   const playerVeh = scoring.vehicles.find((v) => v.id === scoring.player_vehicle_id) ?? null
@@ -76,7 +79,12 @@ export default function LapTiming() {
 
   const lastLap   = playerVeh?.last_lap_time ?? -1
   const bestLap   = playerVeh?.best_lap_time ?? -1
+  const historical = useTelemetryStore((s) => s.session.historical_best_lap)
+  const useTrackBest = useSettingsStore((s) => s.useHistoricalBestLap)
+  // No lap time of your own yet: show the best lap ever here, greyed.
+  const trackBest = bestLap <= 0 && useTrackBest && historical !== null && historical > 10 ? historical : null
   const totalLaps = playerVeh?.total_laps ?? 0
+  const lastInvalid = lastLapInvalid(lapHistory, totalLaps)
 
   // Sector times from last lap
   const lastS1 = playerVeh?.last_sector1 ?? -1
@@ -121,7 +129,7 @@ export default function LapTiming() {
         <span style={{ fontFamily: fonts.body, fontSize: 15, color: colors.textMuted, letterSpacing: 1, textTransform: 'uppercase' }}>
           Current
         </span>
-        <div style={{ fontFamily: fonts.mono, fontSize: 26, color: colors.text, letterSpacing: 1, lineHeight: 1.1 }}>
+        <div style={{ fontFamily: fonts.mono, fontSize: 26, color: invalidNow ? colors.danger : colors.text, letterSpacing: 1, lineHeight: 1.1 }}>
           {formatLapTime(currentLapTime)}
         </div>
       </div>
@@ -140,7 +148,7 @@ export default function LapTiming() {
       <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: `1px solid ${colors.border}`, paddingTop: 4 }}>
         <div>
           <div style={{ fontFamily: fonts.body, fontSize: 15, color: colors.textMuted, letterSpacing: 1, textTransform: 'uppercase' }}>Last</div>
-          <div style={{ fontFamily: fonts.mono, fontSize: 15, color: colors.text }}>{formatLapTime(lastLap)}</div>
+          <div style={{ fontFamily: fonts.mono, fontSize: 15, color: lastInvalid ? colors.danger : colors.text }}>{formatLapTime(lastLap)}</div>
           <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
             <span style={{ fontFamily: fonts.mono, fontSize: 13, color: colors.textMuted }}>{formatSector(lastS1)}</span>
             <span style={{ fontFamily: fonts.mono, fontSize: 13, color: colors.textMuted }}>
@@ -150,8 +158,8 @@ export default function LapTiming() {
           </div>
         </div>
         <div style={{ textAlign: 'right' }}>
-          <div style={{ fontFamily: fonts.body, fontSize: 15, color: purple, letterSpacing: 1, textTransform: 'uppercase' }}>Best</div>
-          <div style={{ fontFamily: fonts.mono, fontSize: 15, color: purple }}>{formatLapTime(bestLap)}</div>
+          <div style={{ fontFamily: fonts.body, fontSize: 15, color: trackBest !== null ? colors.textMuted : purple, letterSpacing: 1, textTransform: 'uppercase' }}>{trackBest !== null ? 'Track best' : 'Best'}</div>
+          <div style={{ fontFamily: fonts.mono, fontSize: 15, color: trackBest !== null ? colors.textMuted : purple }}>{formatLapTime(trackBest ?? bestLap)}</div>
           <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
             <span style={{ fontFamily: fonts.mono, fontSize: 13, color: `${purple}99` }}>{formatSector(bestS1)}</span>
             <span style={{ fontFamily: fonts.mono, fontSize: 13, color: `${purple}99` }}>{formatSector(bestS2Only)}</span>

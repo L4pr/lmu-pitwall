@@ -4,7 +4,7 @@ import { useTelemetryStore } from '../stores/telemetryStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { usePitMenuStore } from '../stores/pitMenuStore'
 import { sendBridgeCommand } from '../hooks/useWebSocket'
-import { isValidLapTime, veConsumptionPerLap } from '../utils/fuelMath'
+import { estimateLapTime, veConsumptionPerLap } from '../utils/fuelMath'
 import { computeStrategy, type StopPlan } from '../utils/pitStrategy'
 import { ROW, findRow, isNoChange, pickOptionAtLeast, stepByValue, tyreLabel, usableCompounds, type PitMenuRow, type PitStopEstimate } from '../utils/pitMenu'
 
@@ -29,11 +29,10 @@ function useStrategy() {
   const useHistorical = useSettingsStore((s) => s.useHistoricalBestLap)
 
   const me = scoring.vehicles.find((v) => v.id === scoring.player_vehicle_id) ?? null
-  const avgLapTime = isValidLapTime(t.fuel_avg_lap_time) ? t.fuel_avg_lap_time
-    : isValidLapTime(me?.last_lap_time ?? 0) ? me!.last_lap_time
-    : isValidLapTime(me?.best_lap_time ?? 0) ? me!.best_lap_time
-    : useHistorical && isValidLapTime(historicalBest ?? 0) ? historicalBest!
-    : 0
+  const avgLapTime = estimateLapTime({
+    sessionAvg: t.fuel_avg_lap_time, trackBest: historicalBest, useTrackBest: useHistorical,
+    last: me?.last_lap_time, best: me?.best_lap_time,
+  })
   const isVe = t.ve_available === true || (t.ve_available === null && t.ve_history !== null)
   const remainingSec = session.session_minutes > 0
     ? Math.max(0, session.session_minutes * 60 - scoring.session_time) : 0

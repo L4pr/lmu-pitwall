@@ -192,6 +192,23 @@ fn build_telemetry_update(
     })
 }
 
+/// Logs LMU's lap-validity signals for the car in focus whenever they change,
+/// so a session's log shows which of them LMU actually sets on a cut.
+#[derive(Default)]
+struct LapFlagsLog {
+    last: Option<(u8, u8, u8)>,
+}
+
+impl LapFlagsLog {
+    fn observe(&mut self, lap_invalidated: u8, count_lap_flag: u8, track_limits_steps: u8, lap: i32) {
+        let now = (lap_invalidated, count_lap_flag, track_limits_steps);
+        if self.last != Some(now) {
+            info!(lap, lap_invalidated, count_lap_flag, track_limits_steps, "lap validity flags");
+            self.last = Some(now);
+        }
+    }
+}
+
 /// Pick the world position to publish for one car.
 ///
 /// `scoring` is what the car's scoring row says; `telemetry` is the same
@@ -263,6 +280,7 @@ fn build_scoring_update(sc: &ScoringFrame, tel: Option<&TelemetryFrame>, focus: 
                 best_lap_time: v.mBestLapTime,
                 last_lap_time: v.mLastLapTime,
                 in_pits:      v.mInPits != 0,
+                count_lap_flag: v.mCountLapFlag,
                 last_sector1:  v.mLastSector1,
                 last_sector2:  v.mLastSector2,
                 cur_sector1:   v.mCurSector1,
@@ -890,6 +908,7 @@ async fn task_broadcaster(
     // Best lap ever at this track/class — the dashboard's lap time until the
     // session has one of its own. Looked up off-thread once per session.
     let mut historical_best = post_race::track_best::HistoricalBestLap::new();
+    let mut lap_flags_log = LapFlagsLog::default();
 
     // Template registry for rule-fired TTS synthesis.
     let engineer_templates = race_engineer::rules::templates::TemplateRegistry::new();
@@ -984,6 +1003,12 @@ async fn task_broadcaster(
                         last_lap_time,
                         is_race,
                     );
+                }
+            }
+
+            if let (Some(t), Some(sc)) = (s.telemetry.as_ref(), s.scoring.as_ref()) {
+                if let (Some(tr), Some(sr)) = (s.focus.telemetry_row(t), s.focus.scoring_row(sc)) {
+                    lap_flags_log.observe(tr.mLapInvalidated, sr.mCountLapFlag, tr.mTrackLimitsSteps, i32::from(sr.mTotalLaps));
                 }
             }
 

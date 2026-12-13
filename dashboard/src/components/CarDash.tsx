@@ -13,13 +13,14 @@
  *   bottom   session · low fuel · pit limiter · headlights
  */
 import { useEffect, useMemo, useState } from 'react'
-import { useTelemetryStore } from '../stores/telemetryStore'
+import { lastLapInvalid, useTelemetryStore } from '../stores/telemetryStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { fonts } from '../styles/theme'
 import { tempColorC, brakeColorC } from '../utils/tireColors'
 import type { TireData, VehicleScoring } from '../types/telemetry'
 import PitStrategy from './PitStrategy'
 import { LapDeltaTracker } from '../utils/lapDelta'
+import { isValidLapTime } from '../utils/fuelMath'
 
 const W = 1400
 const H = 800
@@ -203,10 +204,13 @@ const REAR_SCREEN_PATH = 'M -50 106 Q 0 112 50 106 L 36 156 Q 0 160 -36 156 Z'
  * Top-down car: the body is split into LMU's eight damage zones, each glowing
  * by how badly it is dented. The wheels are hidden under the bodywork on a
  * GT3, so each tyre is shown as a patch over its arch, coloured by
- * temperature. A flat tyre is outlined red; a detached one is crossed out.
+ * temperature, with the tread left (wear) as a number on it. A flat tyre is
+ * outlined red; a detached one is crossed out.
  */
-function CarDamage({ dents, tireColors, flat, detached, partOff }: {
+function CarDamage({ dents, tireColors, wear, flat, detached, partOff }: {
   dents: readonly number[]; tireColors: string[]; flat: readonly boolean[]; detached: readonly boolean[]
+  /** Tread left per tyre, 0–100 %; null hides the number (no data). */
+  wear: readonly (number | null)[]
   /** LMU reports a body part came off. It doesn't say which; on a GT3 that is
    *  nearly always the rear wing, so the wing turns red. */
   partOff: boolean
@@ -221,9 +225,9 @@ function CarDamage({ dents, tireColors, flat, detached, partOff }: {
     [2, 0, 1], [3, 2, 1],
     [4, 0, 2], [6, 1, 2], [5, 2, 2],
   ]
-  // x, y, width, height — over the arches, rears wider
+  // x, y, width, height — over the arches, rears wider; wide enough to carry the wear number
   const wheels: [number, number, number, number][] = [
-    [-86, -162, 22, 68], [64, -162, 22, 68], [-90, 66, 24, 72], [66, 66, 24, 72],
+    [-100, -170, 44, 82], [56, -170, 44, 82], [-102, 58, 46, 88], [56, 58, 46, 88],
   ]
   const louvres = (x: number, y: number, w: number, n: number, gap: number, slant = 0) =>
     Array.from({ length: n }, (_, i) => `M ${x} ${y + i * gap} l ${w} ${slant}`).join(' ')
@@ -278,6 +282,15 @@ function CarDamage({ dents, tireColors, flat, detached, partOff }: {
           {detached[i] && (
             <path d={`M ${x} ${y} L ${x + w} ${y + h} M ${x + w} ${y} L ${x} ${y + h}`} stroke={RED} strokeWidth={3} />
           )}
+          {!detached[i] && wear[i] !== null && (
+            <g>
+              <rect x={x + 3} y={y + h / 2 - 19} width={w - 6} height={38} rx={6} fill="#000" fillOpacity={0.85} />
+              <text x={x + w / 2} y={y + h / 2 + 11} textAnchor="middle" fontFamily={fonts.heading}
+                fontSize={wear[i]! >= 99.5 ? 27 : 33} fontWeight={700} fill={wearColor(wear[i]!)}>
+                {Math.round(wear[i]!)}
+              </text>
+            </g>
+          )}
         </g>
       ))}
 
@@ -304,6 +317,11 @@ function CarDamage({ dents, tireColors, flat, detached, partOff }: {
       </g>
     </g>
   )
+}
+
+/** Colour for the tread left: white while fine, yellow when getting worn, red when nearly gone. */
+function wearColor(pct: number): string {
+  return pct >= 40 ? WHITE : pct >= 20 ? YELLOW : RED
 }
 
 /** Tyre temperature (big) and brake temperature (below) for one corner. */
@@ -400,9 +418,14 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
   const behind = meIdx >= 0 ? sorted[meIdx + 1] : undefined
 
   const best = me?.best_lap_time ?? -1
+  // No lap time of your own yet: show the best lap ever here (greyed) instead.
+  const trackBest = best <= 0 && settings.useHistoricalBestLap && isValidLapTime(session.historical_best_lap ?? 0)
+    ? session.historical_best_lap! : null
   // LMU's delta while the lap counts; once it is invalidated, the dashboard's
   // own delta, so the delta and the prediction keep running.
   const invalid = t.lap_invalidated
+  const lapHistory = useTelemetryStore((s) => s.lapHistory)
+  const lastInvalid = lastLapInvalid(lapHistory, me?.total_laps ?? 0)
   const delta = best <= 0 ? null : invalid && ownDelta !== null ? ownDelta : t.delta_best
   const predicted = delta === null ? -1 : best + delta
   // Time into this lap; it runs whether the lap counts or not.
@@ -421,6 +444,9 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
   const limiter = t.rpm_pct >= 0.98
   const tires = t.tires
   const tireColors = (tires ?? []).map((x) => tempColorC(x.carcass_temp))
+  // While a teammate drives LMU may send no wear (all 0): show no numbers then.
+  const noWear = !tires || (scoring.spectating && tires.every((x) => x.wear === 0))
+  const wearPct = [0, 1, 2, 3].map((i) => (noWear ? null : tires![i].wear * 100))
   const tempFmt = (c: number) => Math.round(settings.toDisplayTemp(c)).toString()
 
   const speed = Math.round(settings.toDisplaySpeed(t.speed_kmh))
@@ -490,11 +516,11 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
         <Label x={70} y={310}>LAP TIME</Label>
         <Label x={290} y={310}>LAST LAP</Label>
         <Value x={70} y={370} size={56} color={invalid ? RED : WHITE}>{fmtDashLap(lapTime)}</Value>
-        <Value x={290} y={370} size={56}>{fmtDashLap(me?.last_lap_time ?? -1)}</Value>
+        <Value x={290} y={370} size={56} color={lastInvalid ? RED : WHITE}>{fmtDashLap(me?.last_lap_time ?? -1)}</Value>
 
-        <Label x={70} y={430}>BEST LAP</Label>
+        <Label x={70} y={430}>{trackBest !== null ? 'TRACK BEST' : 'BEST LAP'}</Label>
         <Label x={290} y={430}>DELTA</Label>
-        <Value x={70} y={490} size={56}>{fmtDashLap(best)}</Value>
+        <Value x={70} y={490} size={56} color={trackBest !== null ? '#9ca3af' : WHITE}>{fmtDashLap(trackBest ?? best)}</Value>
         <Value x={290} y={490} size={56} color={delta === null ? WHITE : delta <= 0 ? GREEN : ORANGE}>
           {delta === null ? '--' : fmtSigned(delta)}
         </Value>
@@ -526,6 +552,7 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
         <CarDamage
           dents={vs.dent_severity}
           tireColors={tireColors.length === 4 ? tireColors : [DIM, DIM, DIM, DIM]}
+          wear={wearPct}
           flat={vs.tire_flat}
           detached={vs.tire_detached}
           partOff={vs.any_detached}

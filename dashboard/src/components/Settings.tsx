@@ -4,6 +4,8 @@ import type { FpsLimit, InputChartFps, SpeedUnit, TempUnit, PressureUnit, FuelUn
 import { colors, fonts } from '../styles/theme'
 import { bridgeHttpBase } from '../utils/bridge'
 import { useWakeLockStatus } from '../hooks/useWakeLock'
+import { useTelemetryStore } from '../stores/telemetryStore'
+import { fmtLap } from '../utils/lapFormat'
 
 interface Props {
   open: boolean
@@ -50,6 +52,8 @@ function getSavedTracks(): SavedTrackInfo[] {
 
 export default function Settings({ open, onClose }: Props) {
   const s = useSettingsStore()
+  const trackName = useTelemetryStore((st) => st.session.track_name)
+  const trackBest = useTelemetryStore((st) => st.session.historical_best_lap)
   const wakeLock = useWakeLockStatus((w) => w.status)
   const importRef = useRef<HTMLInputElement>(null)
 
@@ -232,6 +236,13 @@ export default function Settings({ open, onClose }: Props) {
                 onChange={(v) => s.update({ useHistoricalBestLap: v === 'on' })}
               />
             </Row>
+            {trackName && (
+              <div style={{ fontFamily: fonts.body, fontSize: 14, color: colors.textMuted, marginTop: -4 }}>
+                {trackBest !== null
+                  ? `Track best for this car class at ${trackName}: ${fmtLap(trackBest)}`
+                  : `No earlier laps found for this car class at ${trackName}.`}
+              </div>
+            )}
           </Section>
 
           {/* Connection */}

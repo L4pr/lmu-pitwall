@@ -28,7 +28,7 @@ export default function LapHistory() {
   let bestTime = Infinity
   for (let i = 0; i < lapHistory.length; i++) {
     const t = lapHistory[i].lapTime
-    if (t > 0 && t < bestTime) {
+    if (t > 0 && !lapHistory[i].invalid && t < bestTime) {
       bestTime = t
       bestIdx = i
     }
@@ -94,7 +94,7 @@ export default function LapHistory() {
             const origIdx = lapHistory.indexOf(entry)
             const isBest = origIdx === bestIdx
             const isOutlap = entry.lapNumber === 0
-            const timeColor = isBest ? purple : colors.text
+            const timeColor = entry.invalid ? colors.danger : isBest ? purple : colors.text
 
             return (
               <div

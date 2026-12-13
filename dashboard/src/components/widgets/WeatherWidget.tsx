@@ -10,6 +10,7 @@ import { useSettingsStore } from '../../stores/settingsStore'
 import { colors, fonts } from '../../styles/theme'
 import type { WeatherForecastNode } from '../../types/telemetry'
 import type { WeatherSnapshot } from '../../stores/telemetryStore'
+import { estimateLapTime } from '../../utils/fuelMath'
 
 // ---------------------------------------------------------------------------
 // Weather icon resolver — shared by main section and forecast
@@ -350,9 +351,7 @@ export default function WeatherWidget() {
   const historicalBest     = useTelemetryStore((s) => s.session.historical_best_lap)
   const useHistorical      = useSettingsStore((s) => s.useHistoricalBestLap)
   // Until this session has a lap of its own, the best lap ever here stands in.
-  const avgLapTime         = sessionAvgLap > 0 ? sessionAvgLap
-    : useHistorical ? (historicalBest ?? 0)
-    : 0
+  const avgLapTime         = estimateLapTime({ sessionAvg: sessionAvgLap, trackBest: historicalBest, useTrackBest: useHistorical })
   const toDisplayTemp      = useSettingsStore((s) => s.toDisplayTemp)
   const tempUnitLabel      = useSettingsStore((s) => s.tempUnitLabel)
   const weatherDetail      = useSettingsStore((s) => s.weatherDetail)

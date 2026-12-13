@@ -297,7 +297,7 @@ pub struct rF2VehicleScoring {
     pub mPitGroup: [u8; 24],               // pit group identifier
     pub mFlag: u8,                          // primary flag shown to this vehicle
     pub mUnderYellow: u8,                   // 1 if full-course yellow active for this car
-    pub mCountLapFlag: u8,                  // dynamic blue-flag override
+    pub mCountLapFlag: u8,                  // 0 = lap and time don't count, 1 = lap counts but not the time, 2 = both count
     pub mInGarageStall: u8,                // 1 if within allowable garage area
     pub mUpgradePack: [u8; 16],            // upgrade pack code
     pub mPitLapDist: f32,                   // pit lane distance (m)  ← f32, not f64!

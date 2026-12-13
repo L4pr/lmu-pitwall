@@ -116,6 +116,9 @@ pub struct VehicleScoring {
     pub best_lap_time: f64,
     pub last_lap_time: f64,
     pub in_pits: bool,
+    /// LMU's mCountLapFlag: 0 = neither lap nor time counts, 1 = the lap counts
+    /// but not its time (an invalidated lap), 2 = both count.
+    pub count_lap_flag: u8,
     // Sector times (seconds; -1.0 = invalid/not yet completed)
     pub last_sector1: f64, // last S1 time
     pub last_sector2: f64, // last S1+S2 cumulative time

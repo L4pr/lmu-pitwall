@@ -2,7 +2,7 @@ import { useRef } from 'react'
 import { useTelemetryStore } from '../../stores/telemetryStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { colors, fonts } from '../../styles/theme'
-import { isValidLapTime, veConsumptionPerLap } from '../../utils/fuelMath'
+import { estimateLapTime, isValidLapTime, veConsumptionPerLap } from '../../utils/fuelMath'
 
 function fuelBarColor(pct: number): string {
   if (pct < 0.20) return '#ef4444'
@@ -77,12 +77,10 @@ export default function FuelManager() {
   const lastLap   = playerVeh?.last_lap_time ?? 0
   const bestLap   = playerVeh?.best_lap_time ?? 0
 
-  const avgLapTime = isValidLapTime(avgLapTimeFromBridge)
-    ? avgLapTimeFromBridge
-    : isValidLapTime(lastLap) ? lastLap
-    : isValidLapTime(bestLap) ? bestLap
-    : useHistorical && isValidLapTime(historicalBest ?? 0) ? historicalBest!
-    : 0
+  const avgLapTime = estimateLapTime({
+    sessionAvg: avgLapTimeFromBridge, trackBest: historicalBest, useTrackBest: useHistorical,
+    last: lastLap, best: bestLap,
+  })
 
   // --- VE data ---
   const veHistLen    = veHistory?.length ?? 0

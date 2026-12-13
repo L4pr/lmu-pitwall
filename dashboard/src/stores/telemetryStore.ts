@@ -16,12 +16,22 @@ import type { ConnectionStatus } from '../hooks/useWebSocket'
 // Lap history
 // ---------------------------------------------------------------------------
 
+interface LapTracking {
+  prevTotalLaps: number
+  prevPlayerId: number
+  /** LMU said the lap being driven is invalid at some point during it. */
+  curLapInvalid: boolean
+  /** The lap being driven started in the pits (an outlap). */
+  curLapFromPits: boolean
+}
+
 export interface LapEntry {
   lapNumber: number  // 0 = outlap, 1 = first timed lap, etc.
   lapTime: number    // full lap seconds; -1 = invalid
   s1: number         // S1 individual seconds; -1 = invalid
   s2: number         // S2 individual seconds; -1 = invalid
   s3: number         // S3 individual seconds; -1 = invalid
+  invalid: boolean   // LMU invalidated the lap (track limits etc.)
 }
 
 export interface WeatherSnapshot {
@@ -132,7 +142,7 @@ interface TelemetryStore {
   versionInfo: VersionInfoSection
   lapHistory: LapEntry[]
   weatherHistory: WeatherSnapshot[]
-  _lapTracking: { prevTotalLaps: number; prevPlayerId: number }
+  _lapTracking: LapTracking
   _weatherSessionKey: string
 
   // Actions
@@ -291,7 +301,13 @@ function gearLabel(gear: number): string {
 // Store
 // ---------------------------------------------------------------------------
 
-export const useTelemetryStore = create<TelemetryStore>((set) => ({
+/** The lap just completed (lap `totalLaps - 1`) was invalidated. */
+export function lastLapInvalid(history: readonly LapEntry[], totalLaps: number): boolean {
+  const e = history[history.length - 1]
+  return !!e && e.lapNumber === totalLaps - 1 && e.invalid
+}
+
+export const useTelemetryStore = create<TelemetryStore>((set, get) => ({
   telemetry: defaultTelemetry,
   scoring: defaultScoring,
   session: defaultSession,
@@ -302,7 +318,7 @@ export const useTelemetryStore = create<TelemetryStore>((set) => ({
   versionInfo: null,
   lapHistory: [],
   weatherHistory: [],
-  _lapTracking: { prevTotalLaps: -1, prevPlayerId: -1 },
+  _lapTracking: { prevTotalLaps: -1, prevPlayerId: -1, curLapInvalid: false, curLapFromPits: false },
   _weatherSessionKey: '',
 
   setConnection: (status) =>
@@ -352,6 +368,11 @@ export const useTelemetryStore = create<TelemetryStore>((set) => ({
             pit_limiter: msg.pit_limiter ?? false,
             lap_invalidated: msg.lap_invalidated ?? false,
           },
+          // Remember an invalidation for the lap in progress: LMU clears its flag
+          // at the line, before the scoring update that completes the lap.
+          ...(msg.lap_invalidated && !get()._lapTracking.curLapInvalid
+            ? { _lapTracking: { ...get()._lapTracking, curLapInvalid: true } }
+            : {}),
         })
         break
 
@@ -362,10 +383,15 @@ export const useTelemetryStore = create<TelemetryStore>((set) => ({
 
           if (player) {
             const { prevTotalLaps, prevPlayerId } = tracking
+            // LMU stops counting the time of a lap it invalidated (flag 1). An
+            // outlap gets that too, so it only counts on a lap started on track.
+            if (player.count_lap_flag === 1 && !tracking.curLapFromPits && !tracking.curLapInvalid) {
+              tracking = { ...tracking, curLapInvalid: true }
+            }
             if (player.id !== prevPlayerId || player.total_laps < prevTotalLaps) {
               // New session or player reset: clear history
               lapHistory = []
-              tracking = { prevTotalLaps: player.total_laps, prevPlayerId: player.id }
+              tracking = { prevTotalLaps: player.total_laps, prevPlayerId: player.id, curLapInvalid: false, curLapFromPits: player.in_pits }
             } else if (player.total_laps > prevTotalLaps) {
               // A lap was completed — prevTotalLaps is the just-completed lap number
               const s1 = player.last_sector1
@@ -378,9 +404,13 @@ export const useTelemetryStore = create<TelemetryStore>((set) => ({
                 s1,
                 s2,
                 s3,
+                invalid: tracking.curLapInvalid,
               }
               lapHistory = [...lapHistory, entry]
-              tracking = { prevTotalLaps: player.total_laps, prevPlayerId: player.id }
+              tracking = { prevTotalLaps: player.total_laps, prevPlayerId: player.id, curLapInvalid: false, curLapFromPits: player.in_pits }
+            } else if (player.in_pits && !tracking.curLapFromPits) {
+              // Into the pits mid-lap: the lap out of them is an outlap.
+              tracking = { ...tracking, curLapFromPits: true }
             }
           }
 

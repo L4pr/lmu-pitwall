@@ -52,6 +52,7 @@ export interface VehicleScoring {
   best_lap_time: number
   last_lap_time: number
   in_pits: boolean
+  count_lap_flag?: number        // LMU mCountLapFlag: 0 none counts, 1 lap counts but not its time, 2 both
   // Sector times (-1.0 = not yet completed / invalid)
   last_sector1: number      // last S1 time
   last_sector2: number      // last S1+S2 cumulative
