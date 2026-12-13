@@ -38,6 +38,8 @@ export interface SettingsState {
   // Stored per browser and left out of export/import, so a tablet can show the
   // car dash while the PC keeps the widget grid.
   viewMode: ViewMode
+  // Per browser too: keep the screen on while the dashboard is open.
+  keepScreenOn: boolean
   // Time Widget
   timeWidgetShowComputerTime: boolean
   timeWidgetClockFormat: ClockFormat
@@ -102,6 +104,7 @@ export const SETTINGS_DEFAULTS: SettingsState = {
   inputChartFps: 60,
   fullscreen: false,
   viewMode: 'widgets',
+  keepScreenOn: true,
   // Time Widget
   timeWidgetShowComputerTime: true,
   timeWidgetClockFormat: '24h',

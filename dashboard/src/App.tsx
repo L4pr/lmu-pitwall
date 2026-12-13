@@ -12,6 +12,7 @@ import { useEngineerSettingsStore } from './features/race-engineer/state/enginee
 import { useSettingsStore } from './stores/settingsStore'
 import CarDash from './components/CarDash'
 import PitStrategy from './components/PitStrategy'
+import { useWakeLock } from './hooks/useWakeLock'
 
 export default function App() {
   useWebSocket()
@@ -22,6 +23,7 @@ export default function App() {
   const [pitOpen, setPitOpen] = useState(false)
   const updateSettings = useSettingsStore((s) => s.update)
   const viewMode = useSettingsStore((s) => s.viewMode)
+  useWakeLock(useSettingsStore((s) => s.keepScreenOn))
 
   // Initialize global audio service and sync persisted settings
   useEffect(() => {

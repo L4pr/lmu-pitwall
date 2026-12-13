@@ -3,6 +3,7 @@ import { useSettingsStore, SETTINGS_DEFAULTS } from '../stores/settingsStore'
 import type { FpsLimit, InputChartFps, SpeedUnit, TempUnit, PressureUnit, FuelUnit, ClockFormat, DamageDetail, WeatherDetail, TrackMapDetail, BattleMode, BattleValueMode, StandingsClassFilter, StandingsGapMode } from '../stores/settingsStore'
 import { colors, fonts } from '../styles/theme'
 import { bridgeHttpBase } from '../utils/bridge'
+import { useWakeLockStatus } from '../hooks/useWakeLock'
 
 interface Props {
   open: boolean
@@ -49,6 +50,7 @@ function getSavedTracks(): SavedTrackInfo[] {
 
 export default function Settings({ open, onClose }: Props) {
   const s = useSettingsStore()
+  const wakeLock = useWakeLockStatus((w) => w.status)
   const importRef = useRef<HTMLInputElement>(null)
 
   // Track Maps
@@ -314,6 +316,23 @@ export default function Settings({ open, onClose }: Props) {
                 <span style={{ fontFamily: fonts.mono, fontSize: 16, color: colors.textMuted }}>{s.accentColor}</span>
               </div>
             </Row>
+          </Section>
+
+          {/* Screen (this browser only) */}
+          <Section title="Screen">
+            <Row label="Keep Screen On">
+              <SegmentControl
+                value={s.keepScreenOn ? 'on' : 'off'}
+                options={[{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]}
+                onChange={(v) => s.update({ keepScreenOn: v === 'on' })}
+              />
+            </Row>
+            <p style={{ fontFamily: fonts.body, fontSize: 15, color: wakeLock === 'active' || wakeLock === 'off' ? colors.textMuted : colors.accent, margin: 0 }}>
+              {wakeLock === 'active' ? 'The screen stays on while the dashboard is open.'
+                : wakeLock === 'off' ? 'The screen follows this device\'s normal timeout.'
+                : wakeLock === 'failed' ? 'This browser or device refused to keep the screen on (battery saver?).'
+                : `Not allowed on this address. In Chrome, add ${window.location.origin} to chrome://flags, "Insecure origins treated as secure".`}
+            </p>
           </Section>
 
           {/* Performance */}
