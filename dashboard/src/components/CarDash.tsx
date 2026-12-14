@@ -20,6 +20,7 @@ import { tempColorC, brakeColorC } from '../utils/tireColors'
 import type { TireData, VehicleScoring } from '../types/telemetry'
 import PitStrategy from './PitStrategy'
 import SpotifyScreen from './SpotifyScreen'
+import DiscordScreen from './DiscordScreen'
 import { LapDeltaTracker } from '../utils/lapDelta'
 import { GapTracker } from '../utils/gapTracker'
 import { isValidLapTime } from '../utils/fuelMath'
@@ -421,6 +422,8 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
   const [strategyOpen, setStrategyOpen] = useState(false)
   // The music button opens the Spotify screen over the dash, the same way.
   const [musicOpen, setMusicOpen] = useState(false)
+  // The headset button opens the Discord voice screen the same way.
+  const [voiceOpen, setVoiceOpen] = useState(false)
 
   // Tap anywhere: show the exit / fullscreen buttons for a few seconds.
   const [showControls, setShowControls] = useState(false)
@@ -614,6 +617,22 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
           {(scoring.session_type || 'NO SESSION').toUpperCase()}
         </Value>
         <g
+          onClick={(e) => { e.stopPropagation(); setVoiceOpen(true) }}
+          style={{ cursor: 'pointer' }}
+        >
+          <rect x={262} y={728} width={118} height={62} rx={10} fill="#111" stroke={YELLOW} strokeWidth={3} />
+          {/* A headset: headband arc, two ear cups and a microphone arm. */}
+          <g fill="none" stroke={YELLOW} strokeWidth={4} strokeLinecap="round">
+            <path d="M302 768 L302 758 A19 19 0 0 1 340 758 L340 768" />
+            <path d="M338 780 Q338 786 326 786" />
+          </g>
+          <g fill={YELLOW}>
+            <rect x={296} y={762} width={11} height={19} rx={4} />
+            <rect x={335} y={762} width={11} height={19} rx={4} />
+            <circle cx={323} cy={786} r={3.5} />
+          </g>
+        </g>
+        <g
           onClick={(e) => { e.stopPropagation(); setMusicOpen(true) }}
           style={{ cursor: 'pointer' }}
         >
@@ -657,7 +676,16 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
         </div>
       )}
 
-      {showControls && !strategyOpen && !musicOpen && (
+      {voiceOpen && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{ position: 'fixed', inset: 0, background: '#0f0f0f', display: 'flex', overflow: 'hidden' }}
+        >
+          <DiscordScreen onClose={() => setVoiceOpen(false)} />
+        </div>
+      )}
+
+      {showControls && !strategyOpen && !musicOpen && !voiceOpen && (
         <div style={{ position: 'fixed', top: 12, left: 12, display: 'flex', gap: 8 }}>
           <button
             onClick={(e) => { e.stopPropagation(); onExit() }}

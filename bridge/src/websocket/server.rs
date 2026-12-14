@@ -401,6 +401,14 @@ fn dispatch_command(cmd: ClientCommand) -> ServerMessage {
         | ClientCommand::SpotifyVolume { .. }
         | ClientCommand::SpotifyPlay { .. }
         | ClientCommand::SpotifyLaunch => crate::spotify::handle(cmd),
+        ClientCommand::DiscordGet
+        | ClientCommand::DiscordSetup { .. }
+        | ClientCommand::DiscordConnect
+        | ClientCommand::DiscordDisconnect
+        | ClientCommand::DiscordMute { .. }
+        | ClientCommand::DiscordDeafen { .. }
+        | ClientCommand::DiscordJoin { .. }
+        | ClientCommand::DiscordLeave => crate::discord::handle(cmd),
         _ => post_race_handle(cmd),
     }
 }

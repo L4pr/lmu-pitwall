@@ -7,6 +7,7 @@ import { useWakeLockStatus } from '../hooks/useWakeLock'
 import { useTelemetryStore } from '../stores/telemetryStore'
 import { fmtLap } from '../utils/lapFormat'
 import { useSpotifyStore } from '../stores/spotifyStore'
+import { useDiscordStore } from '../stores/discordStore'
 
 interface Props {
   open: boolean
@@ -348,6 +349,8 @@ export default function Settings({ open, onClose }: Props) {
           </Section>
 
           <SpotifySection />
+
+          <DiscordSection />
 
           {/* Performance */}
           <Section title="Performance">
@@ -740,6 +743,97 @@ function SpotifySection() {
             >
               Connect
             </button>
+          </div>
+        </>
+      )}
+      {state?.error && <p style={{ ...text, color: colors.accent }}>{state.error}</p>}
+    </Section>
+  )
+}
+
+// ---------- Discord ----------
+
+/** One-time Discord setup. "Authorize" then shows in the Discord app on the PC. */
+function DiscordSection() {
+  const state = useDiscordStore((s) => s.state)
+  const send = useDiscordStore((s) => s.send)
+  // What you typed; until then the saved Client ID.
+  const [typedId, setClientId] = useState<string | null>(null)
+  const clientId = typedId ?? state?.client_id ?? ''
+  const [secret, setSecret] = useState('')
+
+  useEffect(() => { send({ command: 'discord_get' }) }, [send])
+
+  // Check for "Authorize" being clicked in Discord while this section is open.
+  const waiting = !!state?.authorizing || (!!state?.setup && !state.connected)
+  useEffect(() => {
+    if (!waiting) return
+    const id = setInterval(() => send({ command: 'discord_get' }), 3000)
+    return () => clearInterval(id)
+  }, [waiting, send])
+
+  const text: React.CSSProperties = { fontFamily: fonts.body, fontSize: 15, color: colors.textMuted, margin: 0, lineHeight: 1.45 }
+  const button = (primary: boolean): React.CSSProperties => ({
+    background: primary ? colors.primary : colors.border,
+    color: primary ? '#000' : colors.text,
+    fontFamily: fonts.body,
+    fontSize: 15,
+    padding: '6px 14px',
+    border: 'none',
+    borderRadius: 4,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+  })
+  const canSave = !!clientId.trim() && (clientId.trim() !== state?.client_id || !!secret.trim())
+
+  return (
+    <Section title="Discord">
+      {!state ? (
+        <p style={text}>Asking the bridge…</p>
+      ) : state.connected ? (
+        <Row label={`Connected${state.user ? ` as ${state.user}` : ''}`}>
+          <button onClick={() => send({ command: 'discord_disconnect' })} style={button(false)}>Disconnect</button>
+        </Row>
+      ) : (
+        <>
+          <p style={text}>
+            Mute, deafen and join voice chats from the headset button on the Car Dash. Once only:
+          </p>
+          <p style={text}>
+            1. On <span style={{ color: colors.text }}>discord.com/developers/applications</span>, create an
+            application. Under OAuth2, add this Redirect:
+          </p>
+          <span style={{ ...inputStyle, width: 'auto', fontSize: 16, color: colors.primary, userSelect: 'all' }}>
+            {state.redirect_uri}
+          </span>
+          <p style={text}>2. Paste its Client ID and Client Secret (OAuth2 page) here:</p>
+          <input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="Client ID" style={{ ...inputStyle, width: 'auto' }} />
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <input
+              type="password"
+              value={secret}
+              onChange={(e) => setSecret(e.target.value)}
+              placeholder={state.setup ? 'Client Secret (saved)' : 'Client Secret'}
+              style={{ ...inputStyle, flex: 1, width: 'auto' }}
+            />
+            <button
+              onClick={() => { send({ command: 'discord_setup', client_id: clientId.trim(), client_secret: secret.trim() }); setSecret('') }}
+              disabled={!canSave}
+              style={{ ...button(false), opacity: canSave ? 1 : 0.5 }}
+            >
+              Save
+            </button>
+          </div>
+          <p style={text}>3. Connect, then click Authorize in Discord on the PC.</p>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+            <button
+              onClick={() => send({ command: 'discord_connect' })}
+              disabled={!state.setup || state.authorizing}
+              style={{ ...button(true), opacity: state.setup && !state.authorizing ? 1 : 0.5 }}
+            >
+              Connect
+            </button>
+            {state.authorizing && <span style={text}>Waiting for Authorize in Discord…</span>}
           </div>
         </>
       )}

@@ -4,6 +4,8 @@
 mod app_config;
 mod assets;
 mod config;
+mod discord;
+mod secret_file;
 mod electronics;
 mod focus;
 mod fuel;
@@ -1457,6 +1459,8 @@ async fn main() -> Result<()> {
 
     // The Spotify login comes back to this port.
     spotify::set_port(port);
+    // Notes which Discord voice chat you are in, for the recents.
+    discord::start_watch();
 
     // Combined HTTP + WebSocket server
     {

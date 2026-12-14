@@ -1,5 +1,5 @@
 //! Spotify login: Authorization Code with PKCE (no client secret), and the
-//! saved login in `%APPDATA%\LMUPitwall\spotify.json`.
+//! saved login in `%APPDATA%\LMUPitwall\spotify.json` (encrypted, see `secret_file`).
 
 use std::path::PathBuf;
 
@@ -38,20 +38,14 @@ fn saved_path() -> PathBuf {
 
 impl Saved {
     pub fn load() -> Self {
-        std::fs::read(saved_path())
-            .ok()
+        crate::secret_file::read(&saved_path())
             .and_then(|d| serde_json::from_slice(&d).ok())
             .unwrap_or_default()
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let path = saved_path();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(&tmp, &path)
+        // Encrypted: it holds the lasting Spotify login.
+        crate::secret_file::write(&saved_path(), &serde_json::to_vec_pretty(self)?)
     }
 }
 

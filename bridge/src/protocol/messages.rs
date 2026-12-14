@@ -394,6 +394,29 @@ pub enum ServerMessage {
         reply_to_set: bool,
     },
 
+    /// Reply to every `discord_*` command: Discord on the PC as it is now.
+    DiscordState {
+        /// Client ID and Client Secret are saved.
+        setup: bool,
+        /// Logged in (a refresh token is saved).
+        connected: bool,
+        /// The Discord app on the PC answers.
+        running: bool,
+        /// Waiting for "Authorize" to be clicked in Discord.
+        authorizing: bool,
+        user: Option<String>,
+        client_id: Option<String>,
+        /// The address to enter as Redirect in the Discord app.
+        redirect_uri: String,
+        /// The voice chat you're in; None when you're not in one.
+        channel: Option<DiscordChannel>,
+        mute: Option<bool>,
+        deaf: Option<bool>,
+        /// Voice chats you were in, newest first.
+        recents: Vec<DiscordChannel>,
+        error: Option<String>,
+    },
+
     /// Reply to every `spotify_*` command: Spotify on the PC as it is now.
     SpotifyState {
         /// A Client ID has been saved.
@@ -686,6 +709,24 @@ pub enum ClientCommand {
     PitMenuSet { changes: Vec<PitMenuChange> },
 
     // -----------------------------------------------------------------------
+    // Discord commands (Discord's local RPC, see discord/)
+    // -----------------------------------------------------------------------
+    /// Voice chat, mute/deafen and recents now.
+    DiscordGet,
+    /// Save the Client ID and Client Secret of the user's Discord app.
+    DiscordSetup { client_id: String, client_secret: String },
+    /// Ask Discord for access ("Authorize" shows in the Discord app).
+    DiscordConnect,
+    /// Forget the login (the app's ID and secret stay).
+    DiscordDisconnect,
+    DiscordMute { on: bool },
+    DiscordDeafen { on: bool },
+    /// Join this voice chat (switching from the current one).
+    DiscordJoin { channel_id: String },
+    /// Leave the voice chat you're in.
+    DiscordLeave,
+
+    // -----------------------------------------------------------------------
     // Spotify commands (Spotify Web API, see spotify/)
     // -----------------------------------------------------------------------
     /// What's playing now.
@@ -753,6 +794,17 @@ pub struct PitMenuRow {
     /// Options LMU marks as not usable for this car (text says "invalid"/"unavailable").
     #[serde(default)]
     pub unusable: Vec<bool>,
+}
+
+/// A Discord voice chat.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct DiscordChannel {
+    pub id: String,
+    pub name: String,
+    /// None for a call outside a server (DM or group).
+    pub guild_id: Option<String>,
+    pub guild_name: Option<String>,
 }
 
 /// The song Spotify is playing.

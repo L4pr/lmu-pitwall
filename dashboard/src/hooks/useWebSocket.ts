@@ -5,6 +5,7 @@ import { useSettingsStore } from '../stores/settingsStore'
 import { bridgeWsUrl } from '../utils/bridge'
 import { usePitMenuStore } from '../stores/pitMenuStore'
 import { useSpotifyStore, type SpotifyState } from '../stores/spotifyStore'
+import { useDiscordStore, type DiscordState } from '../stores/discordStore'
 import type { PitMenuRow, PitStopEstimate } from '../utils/pitMenu'
 import type { ServerMessage } from '../types/telemetry'
 
@@ -79,6 +80,12 @@ export function useWebSocket() {
           const { type: _type, ...state } = msg as unknown as SpotifyState & { type: string }
           void _type
           useSpotifyStore.getState().receive(state)
+          return
+        }
+        if (m.type === 'DiscordState') {
+          const { type: _type, ...state } = msg as unknown as DiscordState & { type: string }
+          void _type
+          useDiscordStore.getState().receive(state)
           return
         }
         applyMessage(msg)
