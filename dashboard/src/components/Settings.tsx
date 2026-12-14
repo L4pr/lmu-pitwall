@@ -704,7 +704,13 @@ function SpotifySection() {
             “Web API” and add this Redirect URI:
           </p>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <input readOnly value={redirect} onFocus={(e) => e.target.select()} style={{ ...inputStyle, flex: 1, width: 'auto' }} />
+            {/* Plain text, not an input: it wraps, so the whole address is always visible. */}
+            <span style={{
+              ...inputStyle, flex: 1, width: 'auto', fontSize: 16, color: colors.primary,
+              wordBreak: 'break-all', userSelect: 'all',
+            }}>
+              {redirect}
+            </span>
             {navigator.clipboard && (
               <button onClick={copy} style={button(false)}>{copied ? 'Copied' : 'Copy'}</button>
             )}

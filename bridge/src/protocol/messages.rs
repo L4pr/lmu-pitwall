@@ -764,6 +764,10 @@ pub struct SpotifyNow {
     /// Name of the playlist it plays from, when known.
     pub context_name: Option<String>,
     pub is_playing: bool,
+    /// Name of the device playing (a phone, another computer, this PC).
+    pub device: Option<String>,
+    /// It plays on the Spotify app on this PC.
+    pub on_pc: bool,
 }
 
 /// A playlist tile on the music screen.

@@ -38,13 +38,25 @@ pub fn now_playing(player: &Value) -> Option<SpotifyNow> {
         cover: images.and_then(|i| pick_image(i, 300)),
         context_name: None,
         is_playing: player.get("is_playing").and_then(Value::as_bool).unwrap_or(false),
+        device: player_device(player).map(|(_, name)| name),
+        // Filled in by the caller, which knows the PC's device.
+        on_pc: false,
     })
 }
 
-/// The playlist URI the player plays from, if it plays from a playlist.
-pub fn context_playlist_uri(player: &Value) -> Option<String> {
+/// Id and name of the device the player is on, from `GET /me/player`.
+pub fn player_device(player: &Value) -> Option<(String, String)> {
+    let dev = player.get("device").filter(|d| !d.is_null())?;
+    Some((
+        dev.get("id")?.as_str()?.to_string(),
+        dev.get("name").and_then(Value::as_str).unwrap_or("another device").to_string(),
+    ))
+}
+
+/// The URI the player plays from (a playlist, album, artist, Liked Songs…).
+pub fn context_uri(player: &Value) -> Option<String> {
     let ctx = player.get("context").filter(|c| !c.is_null())?;
-    (ctx.get("type")?.as_str()? == "playlist").then(|| ctx.get("uri")?.as_str().map(String::from))?
+    ctx.get("uri")?.as_str().map(String::from)
 }
 
 /// Volume of the active device, from `GET /me/player`.
@@ -66,18 +78,20 @@ pub fn pick_device(devices: &Value, host: &str) -> Option<(String, Option<u8>)> 
     ))
 }
 
-/// Playlist URIs from `GET /me/player/recently-played`, newest first, once each.
-pub fn recent_playlist_uris(recent: &Value) -> Vec<String> {
+/// What you played from, from `GET /me/player/recently-played` (your last 50
+/// songs): playlists, albums, artists and Liked Songs, newest first, once each.
+/// The closest the Web API gets to the Recents on Spotify's home page, which
+/// it doesn't offer itself.
+pub fn recent_contexts(recent: &Value) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for item in recent.get("items").and_then(Value::as_array).into_iter().flatten() {
         let Some(ctx) = item.get("context").filter(|c| !c.is_null()) else { continue };
-        if ctx.get("type").and_then(Value::as_str) != Some("playlist") {
+        let Some(uri) = ctx.get("uri").and_then(Value::as_str) else { continue };
+        if context_kind(uri).is_none() {
             continue;
         }
-        if let Some(uri) = ctx.get("uri").and_then(Value::as_str) {
-            if !out.iter().any(|u| u == uri) {
-                out.push(uri.to_string());
-            }
+        if !out.iter().any(|u| u == uri) {
+            out.push(uri.to_string());
         }
     }
     out
@@ -92,23 +106,69 @@ pub fn playlist_from_json(v: &Value) -> Option<SpotifyPlaylist> {
     })
 }
 
-/// Recent playlists first, then saved ones not already in, up to [`MAX_PLAYLISTS`].
-pub fn merge_playlists(recent: Vec<SpotifyPlaylist>, saved: Vec<SpotifyPlaylist>) -> Vec<SpotifyPlaylist> {
+/// Remembered recents: the fresh ones from Spotify first (newest first), then
+/// those seen before that aren't among them, at most `keep`.
+pub fn remember(fresh: &[SpotifyPlaylist], known: &[SpotifyPlaylist], keep: usize) -> Vec<SpotifyPlaylist> {
     let mut out: Vec<SpotifyPlaylist> = Vec::new();
-    for p in recent.into_iter().chain(saved) {
-        if out.len() >= MAX_PLAYLISTS {
+    for p in fresh.iter().chain(known) {
+        if out.len() >= keep {
             break;
         }
         if !out.iter().any(|q| q.uri == p.uri) {
-            out.push(p);
+            out.push(p.clone());
         }
     }
     out
 }
 
-/// `spotify:playlist:ID` → `ID`.
-pub fn playlist_id(uri: &str) -> Option<&str> {
-    uri.strip_prefix("spotify:playlist:").filter(|id| !id.is_empty())
+/// A playlist from Spotify's public embed info (`open.spotify.com/oembed`),
+/// for Spotify's own playlists (Daily Mix, Discover Weekly…), which the Web
+/// API doesn't let new apps read.
+pub fn playlist_from_oembed(uri: &str, v: &Value) -> Option<SpotifyPlaylist> {
+    Some(SpotifyPlaylist {
+        uri: uri.to_string(),
+        name: v.get("title")?.as_str().filter(|t| !t.is_empty())?.to_string(),
+        cover: v.get("thumbnail_url").and_then(Value::as_str).map(String::from),
+    })
+}
+
+
+/// What a context URI is, with its id: `spotify:album:ID` → `(Album, ID)`.
+/// Liked Songs is `spotify:user:NAME:collection`. Anything else is None.
+pub fn context_kind(uri: &str) -> Option<(Kind, &str)> {
+    let parts: Vec<&str> = uri.split(':').collect();
+    match parts.as_slice() {
+        ["spotify", "playlist", id] if !id.is_empty() => Some((Kind::Playlist, id)),
+        ["spotify", "album", id] if !id.is_empty() => Some((Kind::Album, id)),
+        ["spotify", "artist", id] if !id.is_empty() => Some((Kind::Artist, id)),
+        ["spotify", "user", _, "collection"] => Some((Kind::LikedSongs, "")),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Playlist,
+    Album,
+    Artist,
+    LikedSongs,
+}
+
+impl Kind {
+    /// The path on open.spotify.com, for the embed info.
+    pub fn web_path(self) -> &'static str {
+        match self {
+            Kind::Playlist => "playlist",
+            Kind::Album => "album",
+            Kind::Artist => "artist",
+            Kind::LikedSongs => "collection",
+        }
+    }
+}
+
+/// The Liked Songs tile (Spotify gives it no name or picture through the API).
+pub fn liked_songs(uri: &str) -> SpotifyPlaylist {
+    SpotifyPlaylist { uri: uri.to_string(), name: "Liked Songs".into(), cover: None }
 }
 
 /// A short, readable message from a Spotify error answer.
@@ -129,20 +189,32 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn pl(uri: &str) -> SpotifyPlaylist {
-        SpotifyPlaylist { uri: uri.into(), name: uri.into(), cover: None }
-    }
 
     #[test]
-    fn recent_playlists_dedups_newest_first_and_skips_non_playlists() {
+    fn recents_keep_playlists_albums_artists_and_liked_songs_newest_first() {
         let recent = json!({ "items": [
             { "context": { "type": "playlist", "uri": "spotify:playlist:A" } },
             { "context": { "type": "album", "uri": "spotify:album:X" } },
             { "context": null },
-            { "context": { "type": "playlist", "uri": "spotify:playlist:B" } },
+            { "context": { "type": "show", "uri": "spotify:show:P" } },
+            { "context": { "type": "collection", "uri": "spotify:user:me:collection" } },
+            { "context": { "type": "artist", "uri": "spotify:artist:R" } },
             { "context": { "type": "playlist", "uri": "spotify:playlist:A" } },
         ]});
-        assert_eq!(recent_playlist_uris(&recent), vec!["spotify:playlist:A", "spotify:playlist:B"]);
+        assert_eq!(recent_contexts(&recent), vec![
+            "spotify:playlist:A", "spotify:album:X", "spotify:user:me:collection", "spotify:artist:R",
+        ]);
+    }
+
+    #[test]
+    fn context_kinds() {
+        assert_eq!(context_kind("spotify:playlist:abc"), Some((Kind::Playlist, "abc")));
+        assert_eq!(context_kind("spotify:album:abc"), Some((Kind::Album, "abc")));
+        assert_eq!(context_kind("spotify:artist:abc"), Some((Kind::Artist, "abc")));
+        assert_eq!(context_kind("spotify:user:me:collection"), Some((Kind::LikedSongs, "")));
+        assert_eq!(context_kind("spotify:show:abc"), None);
+        assert_eq!(context_kind("spotify:playlist:"), None);
+        assert_eq!(liked_songs("spotify:user:me:collection").name, "Liked Songs");
     }
 
     #[test]
@@ -161,8 +233,18 @@ mod tests {
         assert_eq!(now.cover.as_deref(), Some("mid"));
         assert!(now.is_playing);
         assert_eq!(player_volume(&player), Some(64));
-        assert_eq!(context_playlist_uri(&player).as_deref(), Some("spotify:playlist:A"));
+        assert_eq!(context_uri(&player).as_deref(), Some("spotify:playlist:A"));
         assert_eq!(now_playing(&json!({ "is_playing": false, "item": null })), None);
+        assert_eq!(now.device, None);
+    }
+
+    #[test]
+    fn device_of_the_player() {
+        let player = json!({ "is_playing": true, "device": { "id": "phone1", "name": "iPhone" },
+            "item": { "type": "track", "name": "S", "artists": [] } });
+        assert_eq!(player_device(&player), Some(("phone1".into(), "iPhone".into())));
+        assert_eq!(now_playing(&player).unwrap().device.as_deref(), Some("iPhone"));
+        assert_eq!(player_device(&json!({ "device": null })), None);
     }
 
     #[test]
@@ -171,7 +253,7 @@ mod tests {
             "item": { "type": "episode", "name": "Ep 1", "show": { "name": "The Show" }, "images": [] } });
         let now = now_playing(&player).unwrap();
         assert_eq!(now.artist, "The Show");
-        assert_eq!(context_playlist_uri(&player), None);
+        assert_eq!(context_uri(&player).as_deref(), Some("x"));
     }
 
     #[test]
@@ -186,14 +268,27 @@ mod tests {
         assert_eq!(pick_device(&json!({ "devices": [{ "id": "p", "type": "Smartphone", "name": "P" }] }), "x"), None);
     }
 
+
     #[test]
-    fn merge_keeps_recent_first_and_caps_at_eight() {
-        let saved: Vec<_> = (0..10).map(|i| pl(&format!("s{i}"))).collect();
-        let merged = merge_playlists(vec![pl("r1"), pl("s3")], saved);
-        assert_eq!(merged.len(), MAX_PLAYLISTS);
-        assert_eq!(merged[0].uri, "r1");
-        assert_eq!(merged[1].uri, "s3");
-        assert_eq!(merged.iter().filter(|p| p.uri == "s3").count(), 1);
+    fn spotify_made_playlist_from_embed_info() {
+        let v = json!({ "title": "Daily Mix 1", "thumbnail_url": "https://img/x.jpg", "type": "rich" });
+        let p = playlist_from_oembed("spotify:playlist:37i9", &v).unwrap();
+        assert_eq!(p, SpotifyPlaylist { uri: "spotify:playlist:37i9".into(), name: "Daily Mix 1".into(), cover: Some("https://img/x.jpg".into()) });
+        assert_eq!(playlist_from_oembed("u", &json!({ "title": "" })), None);
+        assert_eq!(playlist_from_oembed("u", &json!({})), None);
+    }
+
+    #[test]
+    fn remembered_recents_fill_up_behind_the_fresh_ones() {
+        let pl = |u: &str| SpotifyPlaylist { uri: u.into(), name: u.into(), cover: None };
+        let known = vec![pl("old1"), pl("b"), pl("old2"), pl("old3")];
+        let uris = |v: Vec<SpotifyPlaylist>| v.into_iter().map(|p| p.uri).collect::<Vec<_>>();
+        // Played again recently: moves to the front, no doubles.
+        assert_eq!(uris(remember(&[pl("a"), pl("b")], &known, 5)), vec!["a", "b", "old1", "old2", "old3"]);
+        // Capped.
+        assert_eq!(uris(remember(&[pl("a")], &known, 3)), vec!["a", "old1", "b"]);
+        // Nothing fresh (Spotify unreachable or empty history): the remembered ones stay.
+        assert_eq!(uris(remember(&[], &known, 8)), vec!["old1", "b", "old2", "old3"]);
     }
 
     #[test]
@@ -201,7 +296,5 @@ mod tests {
         assert_eq!(error_message(403, &json!({ "error": { "status": 403, "message": "x", "reason": "PREMIUM_REQUIRED" } })),
             "Spotify Premium is needed for this");
         assert_eq!(error_message(404, &json!({})), "Spotify isn't open on the PC");
-        assert_eq!(playlist_id("spotify:playlist:abc"), Some("abc"));
-        assert_eq!(playlist_id("spotify:album:abc"), None);
     }
 }

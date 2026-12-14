@@ -8,6 +8,10 @@ export interface SpotifyNow {
   cover: string | null
   context_name: string | null
   is_playing: boolean
+  /** Name of the device playing. */
+  device: string | null
+  /** It plays on the Spotify app on the gaming PC. */
+  on_pc: boolean
 }
 
 export interface SpotifyPlaylist {

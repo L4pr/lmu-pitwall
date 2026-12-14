@@ -150,6 +150,11 @@ function NowPlaying({ state }: { state: SpotifyState }) {
         {p?.context_name && (
           <div style={{ ...ellipsis, fontFamily: fonts.body, fontSize: 18, color: SPOTIFY_GREEN }}>{p.context_name}</div>
         )}
+        {p && !p.on_pc && (
+          <div style={{ fontFamily: fonts.body, fontSize: 18, color: colors.accent }}>
+            {`${p.is_playing ? 'Playing' : 'Paused'} on ${p.device ?? 'another device'}. Tap ▶ to play it on the PC.`}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -158,13 +163,15 @@ function NowPlaying({ state }: { state: SpotifyState }) {
 const ellipsis: React.CSSProperties = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
 
 function Controls({ state }: { state: SpotifyState }) {
-  const playing = !!state.playing?.is_playing
+  // On another device, ▶ moves the music to the PC; skipping there is left alone.
+  const elsewhere = !!state.playing && !state.playing.on_pc
+  const playing = !!state.playing?.is_playing && !elsewhere
   const icon = (d: string) => (
     <svg width="56" height="56" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d={d} /></svg>
   )
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr 1fr', gap: 12 }}>
-      <BigButton onClick={() => send({ command: 'spotify_control', action: 'previous' })} style={{ minHeight: 110 }}>
+      <BigButton onClick={() => send({ command: 'spotify_control', action: 'previous' })} disabled={elsewhere} style={{ minHeight: 110 }}>
         {icon('M6 6h2v12H6zm3.5 6 8.5 6V6z')}
       </BigButton>
       <BigButton
@@ -173,7 +180,7 @@ function Controls({ state }: { state: SpotifyState }) {
       >
         {playing ? icon('M6 5h4v14H6zm8 0h4v14h-4z') : icon('M8 5v14l11-7z')}
       </BigButton>
-      <BigButton onClick={() => send({ command: 'spotify_control', action: 'next' })} style={{ minHeight: 110 }}>
+      <BigButton onClick={() => send({ command: 'spotify_control', action: 'next' })} disabled={elsewhere} style={{ minHeight: 110 }}>
         {icon('M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z')}
       </BigButton>
     </div>
@@ -201,7 +208,7 @@ function Volume({ volume }: { volume: number | null }) {
 
 function Playlists({ list, current }: { list: SpotifyPlaylist[]; current: string | null }) {
   if (list.length === 0) {
-    return <div style={{ fontFamily: fonts.body, fontSize: 20, color: colors.textMuted }}>No playlists found yet.</div>
+    return <div style={{ fontFamily: fonts.body, fontSize: 20, color: colors.textMuted }}>Nothing played recently.</div>
   }
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>

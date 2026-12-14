@@ -23,6 +23,12 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const PLAYLIST_CACHE: Duration = Duration::from_secs(60);
 /// Spotify needs a moment before a change shows up in `GET /me/player`.
 const SETTLE: Duration = Duration::from_millis(350);
+/// Time for a transfer to land before starting a playlist on the PC.
+const TRANSFER_SETTLE: Duration = Duration::from_millis(600);
+/// How long the PC's Spotify device id is trusted before asking again.
+const PC_ID_CACHE: Duration = Duration::from_secs(30);
+/// Recents remembered between sessions (more than shown, so the tiles stay full).
+const REMEMBER_RECENTS: usize = 20;
 
 static PORT: AtomicU16 = AtomicU16::new(9000);
 static STATE: Mutex<Option<Inner>> = Mutex::new(None);
@@ -45,6 +51,10 @@ struct Inner {
     /// Spotify asked us to slow down until then.
     wait_until: Option<Instant>,
     playlists: Option<(Vec<SpotifyPlaylist>, Instant)>,
+    /// The PC's Spotify device id (None = not found), and when it was looked up.
+    pc_id: Option<(Option<String>, Instant)>,
+    /// Spotify-made playlists looked up through the embed info (None = unknown).
+    oembed: std::collections::HashMap<String, Option<SpotifyPlaylist>>,
     agent: Option<ureq::Agent>,
 }
 
@@ -176,7 +186,32 @@ impl Inner {
     /// The Spotify app on this PC: its device id and volume.
     fn pc_device(&mut self) -> Result<Option<(String, Option<u8>)>, Fail> {
         let host = std::env::var("COMPUTERNAME").unwrap_or_default();
-        Ok(self.call("GET", "/me/player/devices", None)?.and_then(|d| api::pick_device(&d, &host)))
+        let dev = self.call("GET", "/me/player/devices", None)?.and_then(|d| api::pick_device(&d, &host));
+        self.pc_id = Some((dev.as_ref().map(|(id, _)| id.clone()), Instant::now()));
+        Ok(dev)
+    }
+
+    /// The PC's Spotify device id, looked up at most every [`PC_ID_CACHE`]
+    /// while it's found (and on every call while it isn't).
+    fn pc_id(&mut self) -> Result<Option<String>, Fail> {
+        if let Some((Some(id), at)) = &self.pc_id {
+            if at.elapsed() < PC_ID_CACHE {
+                return Ok(Some(id.clone()));
+            }
+        }
+        Ok(self.pc_device()?.map(|(id, _)| id))
+    }
+
+    /// Id of the device Spotify plays on now, if any.
+    fn active_device(&mut self) -> Result<Option<String>, Fail> {
+        Ok(self.call("GET", "/me/player", None)?.and_then(|p| api::player_device(&p)).map(|(id, _)| id))
+    }
+
+    /// Move playback to the PC (Spotify ignores "play on this device" while
+    /// another device holds the playback: it has to be transferred).
+    fn transfer_to(&mut self, pc: &str, play: bool) -> Result<(), Fail> {
+        self.call("PUT", "/me/player", Some(json!({ "device_ids": [pc], "play": play })))?;
+        Ok(())
     }
 
     fn playlists(&mut self) -> Result<Vec<SpotifyPlaylist>, Fail> {
@@ -187,27 +222,52 @@ impl Inner {
         }
         let recent_json = self.call("GET", "/me/player/recently-played?limit=50", None)?.unwrap_or(Value::Null);
         let mut recent = Vec::new();
-        for uri in api::recent_playlist_uris(&recent_json) {
+        for uri in api::recent_contexts(&recent_json) {
             if recent.len() >= api::MAX_PLAYLISTS {
                 break;
             }
-            let Some(id) = api::playlist_id(&uri) else { continue };
-            // Spotify's own playlists can't be read by new apps: leave them out.
-            match self.call("GET", &format!("/playlists/{id}?fields=uri,name,images"), None) {
-                Ok(Some(v)) => recent.extend(api::playlist_from_json(&v)),
-                Ok(None) | Err(Fail::Status(..)) => {}
-                Err(e) => return Err(e),
+            let Some((kind, id)) = api::context_kind(&uri) else { continue };
+            match kind {
+                api::Kind::LikedSongs => recent.push(api::liked_songs(&uri)),
+                api::Kind::Playlist => match self.call("GET", &format!("/playlists/{id}?fields=uri,name,images"), None) {
+                    Ok(Some(v)) => recent.extend(api::playlist_from_json(&v)),
+                    // Spotify's own playlists (Daily Mix, Discover Weekly…) can't be
+                    // read by new apps: take their name and cover from the embed info.
+                    Ok(None) | Err(Fail::Status(..)) => recent.extend(self.embed_info(&uri, kind, id)),
+                    Err(e) => return Err(e),
+                },
+                // Albums and artists: the embed info has their name and cover too,
+                // without using up Web API calls.
+                api::Kind::Album | api::Kind::Artist => recent.extend(self.embed_info(&uri, kind, id)),
             }
         }
-        let saved_json = self.call("GET", "/me/playlists?limit=20", None)?.unwrap_or(Value::Null);
-        let saved = saved_json
-            .get("items")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(api::playlist_from_json).collect())
-            .unwrap_or_default();
-        let list = api::merge_playlists(recent, saved);
-        self.playlists = Some((list.clone(), Instant::now()));
-        Ok(list)
+        // Only what you really played: the fresh recents, filled up with the
+        // ones seen before (newest first), never with old saved playlists.
+        let remembered = api::remember(&recent, &self.saved.recents, REMEMBER_RECENTS);
+        if remembered != self.saved.recents {
+            self.saved.recents = remembered.clone();
+            self.save();
+        }
+        let shown: Vec<_> = remembered.into_iter().take(api::MAX_PLAYLISTS).collect();
+        self.playlists = Some((shown.clone(), Instant::now()));
+        Ok(shown)
+    }
+
+    /// Name and cover of a playlist, album or artist from Spotify's public
+    /// embed info (no login needed). Remembered, so it's asked once per item.
+    fn embed_info(&mut self, uri: &str, kind: api::Kind, id: &str) -> Option<SpotifyPlaylist> {
+        if let Some(p) = self.oembed.get(uri) {
+            return p.clone();
+        }
+        let url = format!("https://open.spotify.com/oembed?url=https://open.spotify.com/{}/{id}", kind.web_path());
+        let p = match self.agent().get(&url).call() {
+            Ok(r) => r.into_json::<Value>().ok().and_then(|v| api::playlist_from_oembed(uri, &v)),
+            // Not reachable now: try again next time rather than remember nothing.
+            Err(ureq::Error::Transport(_)) => return None,
+            Err(_) => None,
+        };
+        self.oembed.insert(uri.to_string(), p.clone());
+        p
     }
 
     fn context_name(&self, uri: &str) -> Option<String> {
@@ -246,8 +306,14 @@ impl Inner {
         }
         match self.call("GET", "/me/player", None)? {
             Some(player) => {
+                let device = api::player_device(&player).map(|(id, _)| id);
+                let pc = self.pc_id()?;
+                // Playing elsewhere and no Spotify on the PC to move it to.
+                msg.no_device = pc.is_none();
+                let on_pc = pc.is_some() && device == pc;
                 msg.playing = api::now_playing(&player).map(|mut now| {
-                    now.context_name = api::context_playlist_uri(&player).and_then(|u| self.context_name(&u));
+                    now.context_name = api::context_uri(&player).and_then(|u| self.context_name(&u));
+                    now.on_pc = on_pc;
                     now
                 });
                 msg.volume = api::player_volume(&player);
@@ -269,8 +335,15 @@ impl Inner {
         match cmd {
             ClientCommand::SpotifyControl { action } => match action.as_str() {
                 "play" => {
-                    let dev = self.pc_device()?.map(|(id, _)| format!("?device_id={}", auth::enc(&id))).unwrap_or_default();
-                    self.call("PUT", &format!("/me/player/play{dev}"), None)?;
+                    let Some(pc) = self.pc_id()? else {
+                        return Err(Fail::Status(404, Value::Null));
+                    };
+                    if self.active_device()?.as_deref() == Some(pc.as_str()) {
+                        self.call("PUT", "/me/player/play", None)?;
+                    } else {
+                        // Playing (or paused) on another device, or idle: bring it here.
+                        self.transfer_to(&pc, true)?;
+                    }
                 }
                 "pause" => {
                     self.call("PUT", "/me/player/pause", None)?;
@@ -287,9 +360,14 @@ impl Inner {
                 self.call("PUT", &format!("/me/player/volume?volume_percent={}", (*percent).min(100)), None)?;
             }
             ClientCommand::SpotifyPlay { uri } => {
-                let Some((id, _)) = self.pc_device()? else {
+                let Some(id) = self.pc_id()? else {
                     return Err(Fail::Status(404, Value::Null));
                 };
+                if self.active_device()?.as_deref() != Some(id.as_str()) {
+                    // Make the PC the active device first, then start the playlist there.
+                    self.transfer_to(&id, false)?;
+                    std::thread::sleep(TRANSFER_SETTLE);
+                }
                 self.call(
                     "PUT",
                     &format!("/me/player/play?device_id={}", auth::enc(&id)),
@@ -342,6 +420,8 @@ pub fn handle(cmd: ClientCommand) -> ServerMessage {
         ClientCommand::SpotifyDisconnect => {
             s.saved.refresh_token = None;
             s.saved.user = None;
+            // The next login may be another account.
+            s.saved.recents.clear();
             s.access = None;
             s.playlists = None;
             s.save();

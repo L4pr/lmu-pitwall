@@ -8,6 +8,8 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::protocol::messages::SpotifyPlaylist;
+
 pub const AUTHORIZE_URL: &str = "https://accounts.spotify.com/authorize";
 pub const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 
@@ -22,6 +24,9 @@ pub struct Saved {
     pub client_id: Option<String>,
     pub refresh_token: Option<String>,
     pub user: Option<String>,
+    /// Recents seen before, newest first: they fill the tiles when Spotify's
+    /// last 50 songs come from only a few playlists.
+    pub recents: Vec<SpotifyPlaylist>,
 }
 
 fn saved_path() -> PathBuf {
