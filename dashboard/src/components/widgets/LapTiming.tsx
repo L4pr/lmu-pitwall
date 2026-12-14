@@ -1,4 +1,4 @@
-import { lastLapInvalid, useTelemetryStore } from '../../stores/telemetryStore'
+import { lapShownInvalid, lastLapInvalid, useTelemetryStore } from '../../stores/telemetryStore'
 import { colors, fonts } from '../../styles/theme'
 import { useSettingsStore } from '../../stores/settingsStore'
 
@@ -66,7 +66,7 @@ export default function LapTiming() {
   const currentEt   = useTelemetryStore((s) => s.telemetry.current_et)
   const lapStartEt  = useTelemetryStore((s) => s.telemetry.lap_start_et)
   const scoring     = useTelemetryStore((s) => s.scoring)
-  const invalidNow  = useTelemetryStore((s) => s._lapTracking.curLapInvalid)
+  const invalidNow  = useTelemetryStore((s) => lapShownInvalid(s._lapTracking))
   const lapHistory  = useTelemetryStore((s) => s.lapHistory)
 
   // Find player vehicle in scoring

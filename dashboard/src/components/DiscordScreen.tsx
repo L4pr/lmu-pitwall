@@ -1,24 +1,30 @@
 import { useEffect } from 'react'
 import { colors, fonts } from '../styles/theme'
 import { useTelemetryStore } from '../stores/telemetryStore'
-import { useDiscordStore, type DiscordChannel, type DiscordState } from '../stores/discordStore'
+import { useDiscordStore, type DiscordChannel, type DiscordMember, type DiscordState, type MixerApp } from '../stores/discordStore'
+import BigButton from './BigButton'
 
 const POLL_MS = 2000
+/** Each − or + tap changes an app's volume this much. */
+const VOLUME_STEP = 10
 const RED = '#ef4444'
 
 const send = (...a: Parameters<ReturnType<typeof useDiscordStore.getState>['send']>) =>
   useDiscordStore.getState().send(...a)
 
-/** The Discord screen: mute, deafen, leave and join recent voice chats on the PC. */
+/** The Discord screen: mute, deafen, leave and join recent voice chats on the PC,
+ *  and the volume of Le Mans Ultimate, Discord and Spotify. */
 export default function DiscordScreen({ onClose }: { onClose: () => void }) {
   const state = useDiscordStore((s) => s.state)
   const busy = useDiscordStore((s) => s.busy)
+  const mixer = useDiscordStore((s) => s.mixer)
   const connected = useTelemetryStore((s) => s.connection.status) === 'connected'
 
   // Only while this screen is open.
   useEffect(() => {
-    send({ command: 'discord_get' })
-    const id = setInterval(() => send({ command: 'discord_get' }), POLL_MS)
+    const ask = () => { send({ command: 'discord_get' }); send({ command: 'mixer_get' }) }
+    ask()
+    const id = setInterval(ask, POLL_MS)
     return () => clearInterval(id)
   }, [connected])
 
@@ -35,26 +41,45 @@ export default function DiscordScreen({ onClose }: { onClose: () => void }) {
 
   return (
     <div style={{ flex: 1, overflow: 'auto', padding: 16 }}>
-      <div style={{ maxWidth: 1300, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ maxWidth: 1300, minHeight: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
           <span style={{ fontFamily: fonts.heading, fontSize: 34, color: colors.primary, letterSpacing: 2 }}>VOICE</span>
           <span style={{ flex: 1, fontFamily: fonts.body, fontSize: 16, color: statusColor }}>{status}</span>
-          <BigButton onClick={onClose} style={{ minWidth: 200 }}>← BACK</BigButton>
+          <BigButton onClick={onClose} style={{ minWidth: 200, minHeight: 68 }}>← BACK</BigButton>
         </div>
 
-        {state && !ready && <SetupHint state={state} />}
-        {state && ready && !state.running && <Message title="DISCORD ISN’T RUNNING ON THE PC" text="Start Discord on the gaming PC; this screen connects by itself." />}
-        {state && ready && state.running && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'stretch' }}>
-            <div style={{ ...card, flex: '1 1 440px' }}>
-              <InChannel channel={state.channel} />
-              <VoiceToggles mute={state.mute} deaf={state.deaf} />
+        {/* Top: your voice chat and recents. Bottom: who's in it, and the PC's app volumes. */}
+        <div style={{
+          flex: 1,
+          display: 'grid',
+          gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+          gridTemplateRows: 'auto minmax(220px, 1fr)',
+          gap: 12,
+        }}>
+          {state && !ready && <div style={{ gridColumn: '1 / -1' }}><SetupHint state={state} /></div>}
+          {state && ready && !state.running && (
+            <div style={{ gridColumn: '1 / -1' }}>
+              <Message title="DISCORD ISN’T RUNNING ON THE PC" text="Start Discord on the gaming PC; this screen connects by itself." />
             </div>
-            <div style={{ ...card, flex: '1 1 440px' }}>
-              <Recents list={state.recents} current={state.channel?.id ?? null} />
+          )}
+          {state && ready && state.running && (
+            <>
+              <div style={card}>
+                <InChannel channel={state.channel} />
+                <VoiceToggles mute={state.mute} deaf={state.deaf} />
+              </div>
+              <div style={card}>
+                <Recents list={state.recents} current={state.channel?.id ?? null} />
+              </div>
+              <Members list={state.channel ? state.members : []} inChannel={!!state.channel} />
+            </>
+          )}
+          {mixer && (
+            <div style={{ gridColumn: state && ready && state.running ? 2 : '1 / -1', display: 'flex' }}>
+              <Mixer apps={mixer.apps} error={mixer.error} />
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   )
@@ -68,37 +93,6 @@ const card: React.CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   gap: 18,
-}
-
-function BigButton({ onClick, children, style, disabled, color = colors.primary }: {
-  onClick: () => void; children: React.ReactNode; style?: React.CSSProperties; disabled?: boolean; color?: string
-}) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      style={{
-        minHeight: 84,
-        padding: '10px 24px',
-        background: `${color}26`,
-        border: `3px solid ${color}`,
-        borderRadius: 8,
-        color,
-        fontFamily: fonts.heading,
-        fontSize: 38,
-        letterSpacing: 2,
-        cursor: disabled ? 'default' : 'pointer',
-        opacity: disabled ? 0.4 : 1,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 14,
-        ...style,
-      }}
-    >
-      {children}
-    </button>
-  )
 }
 
 function Message({ title, text }: { title: string; text: string }) {
@@ -131,9 +125,9 @@ const HEADPHONES = 'M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h3v-8H5v-1a7 7 0 0 1 14 0
 const SLASH = 'M3.3 2 22 20.7 20.7 22 2 3.3z'
 const LEAVE = 'M10 3h9a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-9v-2h9V5h-9zm-1.6 4.6L9.8 9 7.8 11H15v2H7.8l2 2-1.4 1.4L4 12z'
 
-function OffIcon({ d }: { d: string }) {
+function OffIcon({ d, size = 48 }: { d: string; size?: number }) {
   return (
-    <svg width={48} height={48} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
       <path d={d} />
       <path d={SLASH} />
     </svg>
@@ -177,7 +171,7 @@ function VoiceToggles({ mute, deaf }: { mute: boolean | null; deaf: boolean | nu
         onClick={() => send(deafened ? { command: 'discord_deafen', on: false } : { command: 'discord_mute', on: !muted })}
         disabled={mute === null}
         color={muted ? RED : colors.primary}
-        style={{ minHeight: 130 }}
+        style={{ minHeight: 110 }}
       >
         {muted ? <OffIcon d={MIC} /> : icon(MIC)} {muted ? 'MUTED' : 'MUTE'}
       </BigButton>
@@ -185,7 +179,7 @@ function VoiceToggles({ mute, deaf }: { mute: boolean | null; deaf: boolean | nu
         onClick={() => send({ command: 'discord_deafen', on: !deafened })}
         disabled={deaf === null}
         color={deafened ? RED : colors.primary}
-        style={{ minHeight: 130 }}
+        style={{ minHeight: 110 }}
       >
         {deafened ? <OffIcon d={HEADPHONES} /> : icon(HEADPHONES)} {deafened ? 'DEAFENED' : 'DEAFEN'}
       </BigButton>
@@ -215,7 +209,7 @@ function Recents({ list, current }: { list: DiscordChannel[]; current: string | 
                   justifyContent: 'center',
                   gap: 2,
                   minHeight: 84,
-                  padding: '8px 12px',
+                  padding: '6px 12px',
                   background: on ? `${colors.primary}1a` : colors.bgWidget,
                   border: `2px solid ${on ? colors.primary : colors.border}`,
                   borderRadius: 8,
@@ -224,10 +218,10 @@ function Recents({ list, current }: { list: DiscordChannel[]; current: string | 
                   minWidth: 0,
                 }}
               >
-                <span style={{ ...ellipsis, fontFamily: fonts.body, fontSize: 21, color: on ? colors.primary : colors.text, maxWidth: '100%' }}>
+                <span style={{ ...ellipsis, fontFamily: fonts.body, fontSize: 21, lineHeight: 1.2, color: on ? colors.primary : colors.text, maxWidth: '100%' }}>
                   {c.name || 'Call'}
                 </span>
-                <span style={{ ...ellipsis, fontFamily: fonts.body, fontSize: 16, color: colors.textMuted, maxWidth: '100%' }}>
+                <span style={{ ...ellipsis, fontFamily: fonts.body, fontSize: 16, lineHeight: 1.2, color: colors.textMuted, maxWidth: '100%' }}>
                   {c.guild_name ?? (c.guild_id ? 'Server' : 'Direct call')}
                 </span>
               </button>
@@ -236,5 +230,97 @@ function Recents({ list, current }: { list: DiscordChannel[]; current: string | 
         </div>
       )}
     </>
+  )
+}
+
+function Members({ list, inChannel }: { list: DiscordMember[]; inChannel: boolean }) {
+  return (
+    <div style={{ ...card, gap: 10, minHeight: 0 }}>
+      <div style={{ fontFamily: fonts.body, fontSize: 16, color: colors.textMuted, letterSpacing: 1 }}>
+        {inChannel ? `IN THIS VOICE CHAT · ${list.length}` : 'IN THIS VOICE CHAT'}
+      </div>
+      {list.length === 0 ? (
+        <div style={{ fontFamily: fonts.body, fontSize: 20, color: colors.textMuted }}>
+          {inChannel ? 'Nobody else here.' : 'Join a voice chat to see who’s in it.'}
+        </div>
+      ) : (
+        <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {list.map((m) => (
+            <div
+              key={m.id || m.name}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                minHeight: 44,
+                padding: '0 14px',
+                background: colors.bgWidget,
+                border: `1px solid ${colors.border}`,
+                borderRadius: 8,
+                fontFamily: fonts.body,
+                fontSize: 20,
+                color: colors.text,
+              }}
+            >
+              <span style={{ ...ellipsis, flex: 1 }}>{m.name}</span>
+              {m.muted && !m.deafened && <span style={{ color: RED, display: 'flex' }} title="Muted"><OffIcon d={MIC} size={22} /></span>}
+              {m.deafened && <span style={{ color: RED, display: 'flex' }} title="Deafened"><OffIcon d={HEADPHONES} size={22} /></span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Mixer({ apps, error }: { apps: MixerApp[]; error: string | null }) {
+  return (
+    <div style={{ ...card, flex: 1, gap: 10 }}>
+      <div style={{ fontFamily: fonts.body, fontSize: 16, color: error ? colors.accent : colors.textMuted, letterSpacing: 1 }}>
+        {error ?? 'APP SOUND ON THE PC'}
+      </div>
+      {apps.length === 0 ? (
+        <div style={{ fontFamily: fonts.body, fontSize: 20, color: colors.textMuted }}>
+          Le Mans Ultimate, Discord and Spotify show up here once they make sound.
+        </div>
+      ) : (
+        <div style={{ flex: 1, display: 'flex', justifyContent: 'space-around', gap: 12, minHeight: 0 }}>
+          {apps.map((a) => <AppVolume key={a.app} app={a} />)}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** One app: a vertical bar (tap to jump there) with + and − beside it. */
+function AppVolume({ app }: { app: MixerApp }) {
+  const v = app.volume
+  const setTo = (p: number) => send({ command: 'mixer_volume', app: app.app, percent: Math.max(0, Math.min(100, Math.round(p))) })
+  const step = (d: number) => setTo(Math.round((v + d) / VOLUME_STEP) * VOLUME_STEP)
+  const small: React.CSSProperties = { minWidth: 60, minHeight: 56, fontSize: 38, padding: 0 }
+  return (
+    <div style={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+      <span style={{ fontFamily: fonts.body, fontSize: 20, color: v === 0 ? RED : colors.text }}>{v}%</span>
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 10 }}>
+        <div
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect()
+            setTo(((r.bottom - e.clientY) / r.height) * 100)
+          }}
+          style={{ padding: '0 14px', display: 'flex', cursor: 'pointer' }}
+        >
+          <div style={{ width: 28, minHeight: 80, background: colors.border, borderRadius: 14, overflow: 'hidden', display: 'flex', alignItems: 'flex-end' }}>
+            <div style={{ width: '100%', height: `${v}%`, background: colors.primary, transition: 'height 150ms' }} />
+          </div>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 8 }}>
+          <BigButton onClick={() => step(VOLUME_STEP)} disabled={v >= 100} style={small}>+</BigButton>
+          <BigButton onClick={() => step(-VOLUME_STEP)} disabled={v <= 0} style={small}>−</BigButton>
+        </div>
+      </div>
+      <span style={{ ...ellipsis, maxWidth: '100%', fontFamily: fonts.body, fontSize: 17, color: colors.textMuted, textAlign: 'center' }}>
+        {app.name}
+      </span>
+    </div>
   )
 }

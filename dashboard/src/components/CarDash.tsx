@@ -12,18 +12,22 @@
  *   right    tyre and brake temperatures, damage zones on a car outline
  *   bottom   session · low fuel · pit limiter · headlights
  */
-import { useEffect, useMemo, useState } from 'react'
-import { lastLapInvalid, useTelemetryStore } from '../stores/telemetryStore'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lapShownInvalid, lastLapInvalid, useTelemetryStore } from '../stores/telemetryStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { fonts } from '../styles/theme'
 import { tempColorC, brakeColorC } from '../utils/tireColors'
-import type { TireData, VehicleScoring } from '../types/telemetry'
+import type { TireData } from '../types/telemetry'
 import PitStrategy from './PitStrategy'
 import SpotifyScreen from './SpotifyScreen'
 import DiscordScreen from './DiscordScreen'
+import StandingsScreen from './StandingsScreen'
 import { LapDeltaTracker } from '../utils/lapDelta'
-import { GapTracker } from '../utils/gapTracker'
+import { GapTracker, gapBetween, trendForYou } from '../utils/gapTracker'
 import { isValidLapTime } from '../utils/fuelMath'
+import { shiftLights, type ShiftProfile, type Slot } from '../utils/shiftLights'
+import { classOrder, isRaceSession } from '../utils/session'
+import { shiftLightTable } from '../utils/shiftLightTable'
 
 const W = 1400
 const H = 800
@@ -62,24 +66,6 @@ function fmtDuration(seconds: number): string {
 
 // ─── gaps ───────────────────────────────────────────────────────────────────
 
-/**
- * Gap from `front` to `back` (back is behind): seconds, or "1L" when a lap or
- * more down. Races use the live gap on track (see GapTracker), falling back on
- * LMU's timing while that isn't measured yet; other sessions compare best laps.
- */
-function gapBetween(front: VehicleScoring | undefined, back: VehicleScoring | undefined, isRace: boolean, live: GapTracker): number | string | null {
-  if (!front || !back) return null
-  if (isRace) {
-    const g = live.gap(front.id, back.id)
-    if (g !== null) return g
-    if (back.laps_behind_leader !== front.laps_behind_leader) return null
-    const t = back.time_behind_leader - front.time_behind_leader
-    return t >= 0 ? t : null
-  }
-  if (front.best_lap_time <= 0 || back.best_lap_time <= 0) return null
-  return back.best_lap_time - front.best_lap_time
-}
-
 /** A GapTracker fed with every scoring update while the dash is open. */
 function useGapTracker(): GapTracker {
   const [tracker] = useState(() => new GapTracker())
@@ -92,6 +78,16 @@ function useGapTracker(): GapTracker {
     })
   }, [tracker])
   return tracker
+}
+
+/**
+ * Colour for BHD / AHD by how the gap changed over the last lap (see
+ * trendForYou): green when it moves your way, red when it moves theirs.
+ * Races only; elsewhere the gaps compare best laps.
+ */
+function gapColor(trend: number | null, youAreBehind: boolean): string {
+  const v = trendForYou(trend, youAreBehind)
+  return v > 0 ? GREEN : v < 0 ? RED : WHITE
 }
 
 function fmtGap(g: number | string | null, sign: '+' | '-'): string {
@@ -162,24 +158,52 @@ function Value({ children, x, y, size = 56, color = WHITE, anchor = 'start' }: {
   )
 }
 
-/** Shift lights across the top: blue, then yellow, then red; all flash at the limit. */
+/** The row of shift lights across the top; gap slots stay empty, and the row flashes when blinkMs > 0. */
+function LedRow({ slots, blinkMs = 0 }: { slots: Slot[]; blinkMs?: number }) {
+  const x0 = 300, x1 = 1100
+  const step = (x1 - x0) / Math.max(1, slots.length)
+  return (
+    <g style={blinkMs > 0 ? { animation: `cardash-led-blink ${blinkMs * 2}ms linear infinite` } : undefined}>
+      {slots.map((s, i) => s.gap ? null : (
+        <rect key={i} x={x0 + i * step + 4} y={14} width={step - 8} height={10} rx={2}
+          fill={s.on ? s.color : DIM} />
+      ))}
+    </g>
+  )
+}
+
+/**
+ * Shift lights of a car in the table (utils/shiftLights.ts): each comes on at
+ * its own RPM in its own colour, the way the car's lights do in the game; at
+ * the redline they all take the redline colour, flashing if the car's flash.
+ */
+function CarShiftLights({ profile, rpm, gear }: { profile: ShiftProfile; rpm: number; gear: number }) {
+  const { slots, blinkMs } = shiftLights(profile, rpm, gear)
+  return <LedRow slots={slots} blinkMs={blinkMs} />
+}
+
+/** Generic shift lights, for a car not in the table: blue, then yellow, then red; all red at the limit. */
 function ShiftLights({ pct, flash }: { pct: number; flash: boolean }) {
   const N = 15
   const START = 0.72
   const END = 0.97
   const lit = pct <= START ? 0 : Math.ceil(((pct - START) / (END - START)) * N)
-  const x0 = 300, x1 = 1100
-  const step = (x1 - x0) / N
+  const slots: Slot[] = Array.from({ length: N }, (_, i) => ({
+    gap: false,
+    on: flash || i < lit,
+    color: flash ? RED : i < 6 ? BLUE : i < 11 ? YELLOW : RED,
+  }))
+  return <LedRow slots={slots} />
+}
+
+/** A text button in the bottom row (STRATEGY, STANDINGS). */
+function DashTextButton({ x, width, label, onClick }: { x: number; width: number; label: string; onClick: () => void }) {
   return (
-    <g>
-      {Array.from({ length: N }, (_, i) => {
-        const base = i < 6 ? BLUE : i < 11 ? YELLOW : RED
-        const on = flash || i < lit
-        return (
-          <rect key={i} x={x0 + i * step + 4} y={14} width={step - 8} height={10} rx={2}
-            fill={flash ? RED : on ? base : DIM} />
-        )
-      })}
+    <g onClick={(e) => { e.stopPropagation(); onClick() }} style={{ cursor: 'pointer' }}>
+      <rect x={x} y={728} width={width} height={62} rx={10} fill="#111" stroke={YELLOW} strokeWidth={3} />
+      <text x={x + width / 2} y={772} textAnchor="middle" fontFamily={fonts.heading} fontSize={40} letterSpacing={3} fill={YELLOW}>
+        {label}
+      </text>
     </g>
   )
 }
@@ -418,12 +442,11 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  // The STRATEGY button opens the pit strategy screen over the dash.
-  const [strategyOpen, setStrategyOpen] = useState(false)
-  // The music button opens the Spotify screen over the dash, the same way.
-  const [musicOpen, setMusicOpen] = useState(false)
-  // The headset button opens the Discord voice screen the same way.
-  const [voiceOpen, setVoiceOpen] = useState(false)
+  // The bottom-row buttons open a screen over the dash: STRATEGY the pit
+  // strategy, the music button Spotify, the headset Discord, STANDINGS your
+  // class's standings.
+  const [overlay, setOverlay] = useState<'strategy' | 'music' | 'voice' | 'standings' | null>(null)
+  const closeOverlay = useCallback(() => setOverlay(null), [])
 
   // Tap anywhere: show the exit / fullscreen buttons for a few seconds.
   const [showControls, setShowControls] = useState(false)
@@ -434,21 +457,27 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
     return () => clearTimeout(id)
   }, [tap])
 
-  const isRace = scoring.session_type.toLowerCase().includes('race')
-  const sorted = useMemo(
-    () => [...scoring.vehicles].sort((a, b) => a.position - b.position),
-    [scoring.vehicles],
-  )
+  const isRace = isRaceSession(scoring.session_type)
   // Position, car ahead and car behind are all within your own class.
-  const meAll = sorted.find((v) => v.id === scoring.player_vehicle_id)
-  const myClass = useMemo(
-    () => (meAll ? sorted.filter((v) => v.vehicle_class === meAll.vehicle_class) : []),
-    [sorted, meAll],
+  const { rows: myClass, meIdx } = useMemo(
+    () => classOrder(scoring.vehicles, scoring.player_vehicle_id),
+    [scoring.vehicles, scoring.player_vehicle_id],
   )
-  const meIdx = myClass.findIndex((v) => v.id === scoring.player_vehicle_id)
   const me = meIdx >= 0 ? myClass[meIdx] : undefined
   const ahead = meIdx > 0 ? myClass[meIdx - 1] : undefined
   const behind = meIdx >= 0 ? myClass[meIdx + 1] : undefined
+  // Your car's own shift lights, when it is in the table.
+  const carName = me?.car_name ?? ''
+  const carClass = me?.vehicle_class ?? ''
+  const shiftCar = useMemo(
+    () => shiftLightTable.find(carName, t.vehicle_model, carClass),
+    [carName, t.vehicle_model, carClass],
+  )
+  useEffect(() => {
+    if (!carName && !t.vehicle_model) return
+    console.info('[CarDash] shift lights:', shiftCar ? `table entry "${shiftCar.id}"` : 'generic (car not in the table)',
+      `for "${carName}" / "${t.vehicle_model}" / "${carClass}"`)
+  }, [shiftCar, carName, t.vehicle_model, carClass])
   const gaps = useGapTracker()
 
   const best = me?.best_lap_time ?? -1
@@ -461,7 +490,7 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
   const lapHistory = useTelemetryStore((s) => s.lapHistory)
   const lastInvalid = lastLapInvalid(lapHistory, me?.total_laps ?? 0)
   // Shown as invalid only once LMU has kept the flag on (see INVALID_HOLD_SEC).
-  const shownInvalid = useTelemetryStore((s) => s._lapTracking.curLapInvalid)
+  const shownInvalid = useTelemetryStore((s) => lapShownInvalid(s._lapTracking))
   const delta = best <= 0 ? null : invalid && ownDelta !== null ? ownDelta : t.delta_best
   const predicted = delta === null ? -1 : best + delta
   // Time into this lap; it runs whether the lap counts or not.
@@ -505,13 +534,16 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
       <style>{`
         @keyframes cardash-blink { 0%, 49.9% { opacity: 1 } 50%, 100% { opacity: 0.2 } }
         .cardash-flag { animation: cardash-blink 0.8s linear infinite; }
+        @keyframes cardash-led-blink { 0%, 49.9% { opacity: 1 } 50%, 100% { opacity: 0 } }
       `}</style>
 
       <svg width={W * scale} height={H * scale} viewBox={`0 0 ${W} ${H}`}>
         <rect width={W} height={H} fill="#000" />
 
         {/* ── top ── */}
-        <ShiftLights pct={t.rpm_pct} flash={limiter} />
+        {shiftCar
+          ? <CarShiftLights profile={shiftCar.profile} rpm={t.rpm} gear={t.gear} />
+          : <ShiftLights pct={t.rpm_pct} flash={limiter} />}
         <text x={40} y={66} fill={YELLOW} fontFamily={fonts.heading} fontSize={44} fontWeight={700} letterSpacing={3}>
           PITWALL
         </text>
@@ -565,14 +597,16 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
         </Value>
 
         {([
-          ['BHD', fmtGap(gapBetween(me, behind, isRace, gaps), '+'), 85],
-          ['AHD', fmtGap(gapBetween(ahead, me, isRace, gaps), '-'), 215],
-          ['POS', me ? String(meIdx + 1) : '-', 335],
-          ['LAP', me ? String(me.total_laps + 1) : '-', 435],
-        ] as const).map(([label, value, x]) => (
+          ['BHD', fmtGap(gapBetween(me, behind, isRace, gaps), '+'), 85,
+            isRace && me && behind ? gapColor(gaps.trend(me.id, behind.id), false) : WHITE],
+          ['AHD', fmtGap(gapBetween(ahead, me, isRace, gaps), '-'), 215,
+            isRace && me && ahead ? gapColor(gaps.trend(ahead.id, me.id), true) : WHITE],
+          ['POS', me ? String(meIdx + 1) : '-', 335, WHITE],
+          ['LAP', me ? String(me.total_laps + 1) : '-', 435, WHITE],
+        ] as const).map(([label, value, x, color]) => (
           <g key={label}>
             <Label x={x} y={580} anchor="middle">{label}</Label>
-            <Value x={x} y={640} size={42} anchor="middle">{value}</Value>
+            <Value x={x} y={640} size={42} anchor="middle" color={color}>{value}</Value>
           </g>
         ))}
 
@@ -617,7 +651,7 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
           {(scoring.session_type || 'NO SESSION').toUpperCase()}
         </Value>
         <g
-          onClick={(e) => { e.stopPropagation(); setVoiceOpen(true) }}
+          onClick={(e) => { e.stopPropagation(); setOverlay('voice') }}
           style={{ cursor: 'pointer' }}
         >
           <rect x={262} y={728} width={118} height={62} rx={10} fill="#111" stroke={YELLOW} strokeWidth={3} />
@@ -633,7 +667,7 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
           </g>
         </g>
         <g
-          onClick={(e) => { e.stopPropagation(); setMusicOpen(true) }}
+          onClick={(e) => { e.stopPropagation(); setOverlay('music') }}
           style={{ cursor: 'pointer' }}
         >
           <rect x={390} y={728} width={130} height={62} rx={10} fill="#111" stroke={YELLOW} strokeWidth={3} />
@@ -644,48 +678,26 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
             <ellipse cx={471} cy={774} rx={10} ry={8} />
           </g>
         </g>
-        <g
-          onClick={(e) => { e.stopPropagation(); setStrategyOpen(true) }}
-          style={{ cursor: 'pointer' }}
-        >
-          <rect x={540} y={728} width={320} height={62} rx={10} fill="#111" stroke={YELLOW} strokeWidth={3} />
-          <text x={700} y={772} textAnchor="middle" fontFamily={fonts.heading} fontSize={40} letterSpacing={3} fill={YELLOW}>
-            STRATEGY
-          </text>
-        </g>
+        <DashTextButton x={540} width={250} label="STRATEGY" onClick={() => setOverlay('strategy')} />
+        <DashTextButton x={805} width={245} label="STANDINGS" onClick={() => setOverlay('standings')} />
         <FuelWarnIcon x={1080} y={762} on={lowFuel} />
         <PitLimiterIcon x={1180} y={762} on={t.pit_limiter} />
         <HeadlightIcon x={1280} y={762} on={t.headlights} />
       </svg>
 
-      {strategyOpen && (
+      {overlay && (
         <div
           onClick={(e) => e.stopPropagation()}
           style={{ position: 'fixed', inset: 0, background: '#0f0f0f', display: 'flex', overflow: 'hidden' }}
         >
-          <PitStrategy onClose={() => setStrategyOpen(false)} />
+          {overlay === 'strategy' ? <PitStrategy onClose={closeOverlay} />
+            : overlay === 'music' ? <SpotifyScreen onClose={closeOverlay} />
+            : overlay === 'voice' ? <DiscordScreen onClose={closeOverlay} />
+            : <StandingsScreen gaps={gaps} onClose={closeOverlay} />}
         </div>
       )}
 
-      {musicOpen && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          style={{ position: 'fixed', inset: 0, background: '#0f0f0f', display: 'flex', overflow: 'hidden' }}
-        >
-          <SpotifyScreen onClose={() => setMusicOpen(false)} />
-        </div>
-      )}
-
-      {voiceOpen && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          style={{ position: 'fixed', inset: 0, background: '#0f0f0f', display: 'flex', overflow: 'hidden' }}
-        >
-          <DiscordScreen onClose={() => setVoiceOpen(false)} />
-        </div>
-      )}
-
-      {showControls && !strategyOpen && !musicOpen && !voiceOpen && (
+      {showControls && !overlay && (
         <div style={{ position: 'fixed', top: 12, left: 12, display: 'flex', gap: 8 }}>
           <button
             onClick={(e) => { e.stopPropagation(); onExit() }}

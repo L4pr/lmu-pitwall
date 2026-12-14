@@ -8,7 +8,8 @@ recent ones without reaching for the PC.
 - Headset button next to the music button opens a Discord screen over the dash.
 - Top: the voice chat you're in (channel · server) and a big LEAVE.
 - Middle: big MUTE and DEAFEN toggles, red when on, in sync with Discord.
-- Bottom: up to 8 recent voice chats, newest first; tap to join (switches).
+- Bottom-left: who is in the voice chat. Bottom-right: per-app volume (LMU, Discord, Spotify), vertical bars.
+- The 4 most recent voice chats, newest first; tap to join (switches).
 - States: not set up / not connected → points to Settings; Discord not running
   → says so; errors in the status line.
 - Settings → Discord: short setup (create an app, Redirect `http://127.0.0.1`,

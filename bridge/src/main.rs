@@ -5,6 +5,7 @@ mod app_config;
 mod assets;
 mod config;
 mod discord;
+mod mixer;
 mod secret_file;
 mod electronics;
 mod focus;
@@ -192,6 +193,7 @@ fn build_telemetry_update(
         // LMU's own flag, from the same block as mTCActive / mABSActive.
         pit_limiter: veh.mSpeedLimiterActive != 0,
         lap_invalidated: veh.mLapInvalidated != 0,
+        vehicle_model: bytes_to_str(&veh.mVehicleModel).to_string(),
     })
 }
 
@@ -295,6 +297,8 @@ fn build_scoring_update(sc: &ScoringFrame, tel: Option<&TelemetryFrame>, focus: 
                 cur_sector2:   v.mCurSector2,
                 best_sector1:  v.mBestSector1,
                 best_sector2:  v.mBestSector2,
+                best_lap_sector1: if v.mBestLapSector1 > 0.0 { v.mBestLapSector1 as f64 } else { -1.0 },
+                best_lap_sector2: if v.mBestLapSector2 > 0.0 { v.mBestLapSector2 as f64 } else { -1.0 },
                 lap_start_et:  v.mLapStartET,
                 car_number:    v.mID,
                 car_name:      bytes_to_str(&v.mVehicleName).to_string(),

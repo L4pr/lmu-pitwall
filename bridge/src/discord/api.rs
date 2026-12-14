@@ -2,10 +2,10 @@
 
 use serde_json::Value;
 
-use crate::protocol::messages::DiscordChannel;
+use crate::protocol::messages::{DiscordChannel, DiscordMember};
 
 /// Voice chat tiles on the Discord screen.
-pub const SHOWN_RECENTS: usize = 8;
+pub const SHOWN_RECENTS: usize = 4;
 
 /// The voice chat from `GET_SELECTED_VOICE_CHANNEL` (null when not in one).
 pub fn channel_from_json(v: &Value) -> Option<DiscordChannel> {
@@ -18,6 +18,27 @@ pub fn channel_from_json(v: &Value) -> Option<DiscordChannel> {
         guild_id: v.get("guild_id").and_then(Value::as_str).map(String::from),
         guild_name: None,
     })
+}
+
+/// Who is in the voice chat, from `GET_SELECTED_VOICE_CHANNEL`'s `voice_states`.
+pub fn members_from_json(v: &Value) -> Vec<DiscordMember> {
+    let Some(states) = v.get("voice_states").and_then(Value::as_array) else { return Vec::new() };
+    states
+        .iter()
+        .filter_map(|s| {
+            let user = s.get("user")?;
+            let text = |o: &Value, k: &str| o.get(k).and_then(Value::as_str).filter(|t| !t.is_empty()).map(String::from);
+            let name = text(s, "nick").or_else(|| text(user, "global_name")).or_else(|| text(user, "username"))?;
+            let vs = s.get("voice_state");
+            let flag = |k: &str| vs.and_then(|v| v.get(k)).and_then(Value::as_bool).unwrap_or(false);
+            Some(DiscordMember {
+                id: text(user, "id").unwrap_or_default(),
+                name,
+                muted: flag("self_mute") || flag("mute"),
+                deafened: flag("self_deaf") || flag("deaf"),
+            })
+        })
+        .collect()
 }
 
 /// `(mute, deaf)` from `GET_VOICE_SETTINGS`.
@@ -78,6 +99,21 @@ mod tests {
         let dm = channel_from_json(&json!({ "id": "2", "name": "", "guild_id": null, "type": 1 })).unwrap();
         assert_eq!(dm.guild_id, None);
         assert_eq!(channel_from_json(&Value::Null), None);
+    }
+
+    #[test]
+    fn who_is_in_the_voice_chat() {
+        let v = json!({ "id": "1", "voice_states": [
+            { "nick": "Max", "user": { "id": "a", "username": "max33", "global_name": "Max V" },
+              "voice_state": { "self_mute": true, "self_deaf": false, "mute": false, "deaf": false } },
+            { "nick": null, "user": { "id": "b", "username": "lando", "global_name": null },
+              "voice_state": { "self_mute": false, "self_deaf": true, "mute": false, "deaf": false } },
+            { "user": { "id": "c", "username": "oscar", "global_name": "Oscar" }, "voice_state": {} },
+        ]});
+        let m = members_from_json(&v);
+        let got: Vec<_> = m.iter().map(|m| (m.name.as_str(), m.muted, m.deafened)).collect();
+        assert_eq!(got, vec![("Max", true, false), ("lando", false, true), ("Oscar", false, false)]);
+        assert!(members_from_json(&json!({})).is_empty());
     }
 
     #[test]

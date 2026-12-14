@@ -126,6 +126,10 @@ pub struct VehicleScoring {
     pub cur_sector2: f64,  // current S1+S2 cumulative time (if S2 already passed)
     pub best_sector1: f64, // personal best S1
     pub best_sector2: f64, // personal best S1+S2
+    /// S1 of the best lap itself (best_sector1 is the best S1 of any lap); -1.0 = none.
+    pub best_lap_sector1: f64,
+    /// S1+S2 of the best lap itself; -1.0 = none.
+    pub best_lap_sector2: f64,
     pub lap_start_et: f64, // session ET when this lap started
     // Car identification
     pub car_number: i32,  // slot/car ID (used as car number)
@@ -197,6 +201,10 @@ pub enum ServerMessage {
         /// The current lap has been invalidated (track limits etc.).
         #[serde(default)]
         lap_invalidated: bool,
+        /// LMU's model name for the car (mVehicleModel), e.g. "Ferrari 296 GT3":
+        /// the dashboard looks up the car's shift lights with it.
+        #[serde(default)]
+        vehicle_model: String,
     },
 
     /// Medium frequency: ~5Hz
@@ -394,6 +402,13 @@ pub enum ServerMessage {
         reply_to_set: bool,
     },
 
+    /// Reply to every `mixer_*` command: per-app volume on the PC.
+    MixerState {
+        /// Le Mans Ultimate, Discord, Spotify: those that made sound since they started.
+        apps: Vec<MixerApp>,
+        error: Option<String>,
+    },
+
     /// Reply to every `discord_*` command: Discord on the PC as it is now.
     DiscordState {
         /// Client ID and Client Secret are saved.
@@ -410,6 +425,8 @@ pub enum ServerMessage {
         redirect_uri: String,
         /// The voice chat you're in; None when you're not in one.
         channel: Option<DiscordChannel>,
+        /// Who is in that voice chat (you too).
+        members: Vec<DiscordMember>,
         mute: Option<bool>,
         deaf: Option<bool>,
         /// Voice chats you were in, newest first.
@@ -709,6 +726,14 @@ pub enum ClientCommand {
     PitMenuSet { changes: Vec<PitMenuChange> },
 
     // -----------------------------------------------------------------------
+    // Volume mixer commands (Windows per-app volume, see mixer.rs)
+    // -----------------------------------------------------------------------
+    /// Volume of Le Mans Ultimate, Discord and Spotify now.
+    MixerGet,
+    /// Set one app's volume (`app`: lmu, discord or spotify; 0-100).
+    MixerVolume { app: String, percent: u8 },
+
+    // -----------------------------------------------------------------------
     // Discord commands (Discord's local RPC, see discord/)
     // -----------------------------------------------------------------------
     /// Voice chat, mute/deafen and recents now.
@@ -794,6 +819,27 @@ pub struct PitMenuRow {
     /// Options LMU marks as not usable for this car (text says "invalid"/"unavailable").
     #[serde(default)]
     pub unusable: Vec<bool>,
+}
+
+/// One app in the PC's volume mixer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MixerApp {
+    /// `lmu`, `discord` or `spotify`.
+    pub app: String,
+    pub name: String,
+    /// 0-100.
+    pub volume: u8,
+}
+
+/// Someone in your Discord voice chat.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct DiscordMember {
+    pub id: String,
+    /// Server nickname, else display name, else username.
+    pub name: String,
+    pub muted: bool,
+    pub deafened: bool,
 }
 
 /// A Discord voice chat.

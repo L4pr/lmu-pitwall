@@ -2,6 +2,7 @@ import { useRef, useState, useEffect, useMemo } from 'react'
 import { useTelemetryStore } from '../../stores/telemetryStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { colors, fonts } from '../../styles/theme'
+import { isRaceSession } from '../../utils/session'
 import { getClassColor } from '../../utils/classColors'
 import { hexAlpha, fmtSec, fmtLap, fmtTimeDiff, sectorColor, bestS2, lastS2 } from '../../utils/lapFormat'
 import type { VehicleScoring } from '../../types/telemetry'
@@ -64,7 +65,7 @@ export default function BattleWidget() {
   const showLaps = useSettingsStore((s) => s.battleShowLaps)
   const showGap = useSettingsStore((s) => s.battleShowGap)
 
-  const isRace = sessionType?.toLowerCase().includes('race') ?? false
+  const isRace = isRaceSession(sessionType)
 
   // Session best per sector (minimum across all vehicles with valid data)
   const validNums = (arr: number[]) => arr.filter((x) => x > 0)

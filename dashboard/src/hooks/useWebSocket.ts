@@ -5,7 +5,7 @@ import { useSettingsStore } from '../stores/settingsStore'
 import { bridgeWsUrl } from '../utils/bridge'
 import { usePitMenuStore } from '../stores/pitMenuStore'
 import { useSpotifyStore, type SpotifyState } from '../stores/spotifyStore'
-import { useDiscordStore, type DiscordState } from '../stores/discordStore'
+import { useDiscordStore, type DiscordState, type MixerState } from '../stores/discordStore'
 import type { PitMenuRow, PitStopEstimate } from '../utils/pitMenu'
 import type { ServerMessage } from '../types/telemetry'
 
@@ -19,6 +19,13 @@ export function sendBridgeCommand(cmd: object): void {
   if (activeSocket?.readyState === WebSocket.OPEN) {
     activeSocket.send(JSON.stringify(cmd))
   }
+}
+
+/** A bridge reply without its `type` tag, as the store that takes it expects. */
+function payload<T>(msg: unknown): T {
+  const { type: _type, ...rest } = msg as { type: string }
+  void _type
+  return rest as T
 }
 
 const BASE_DELAY_MS = 1000
@@ -77,15 +84,15 @@ export function useWebSocket() {
           return
         }
         if (m.type === 'SpotifyState') {
-          const { type: _type, ...state } = msg as unknown as SpotifyState & { type: string }
-          void _type
-          useSpotifyStore.getState().receive(state)
+          useSpotifyStore.getState().receive(payload<SpotifyState>(msg))
           return
         }
         if (m.type === 'DiscordState') {
-          const { type: _type, ...state } = msg as unknown as DiscordState & { type: string }
-          void _type
-          useDiscordStore.getState().receive(state)
+          useDiscordStore.getState().receive(payload<DiscordState>(msg))
+          return
+        }
+        if (m.type === 'MixerState') {
+          useDiscordStore.getState().receiveMixer(payload<MixerState>(msg))
           return
         }
         applyMessage(msg)

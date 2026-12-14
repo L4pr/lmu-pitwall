@@ -5,6 +5,7 @@ import { useSettingsStore } from '../stores/settingsStore'
 import { usePitMenuStore } from '../stores/pitMenuStore'
 import { sendBridgeCommand } from '../hooks/useWebSocket'
 import { estimateLapTime, veConsumptionPerLap } from '../utils/fuelMath'
+import { isRaceSession } from '../utils/session'
 import { computeStrategy, raceProgress, type StopPlan } from '../utils/pitStrategy'
 import { ROW, findRow, isNoChange, pickOptionAtLeast, stepByValue, tyreLabel, usableCompounds, type PitMenuRow, type PitStopEstimate } from '../utils/pitMenu'
 
@@ -55,7 +56,7 @@ function useStrategy() {
     lapReserve,
     energy: isVe ? { level: virtualEnergy, perLap: vePerLap } : null,
     race: raceProgress({
-      isRace: scoring.session_type.toLowerCase().includes('race'),
+      isRace: isRaceSession(scoring.session_type),
       timed: session.session_laps <= 0 && session.session_minutes > 0,
       vehicles: scoring.vehicles,
       myId: scoring.player_vehicle_id,

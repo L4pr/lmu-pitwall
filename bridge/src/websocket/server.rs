@@ -401,6 +401,7 @@ fn dispatch_command(cmd: ClientCommand) -> ServerMessage {
         | ClientCommand::SpotifyVolume { .. }
         | ClientCommand::SpotifyPlay { .. }
         | ClientCommand::SpotifyLaunch => crate::spotify::handle(cmd),
+        ClientCommand::MixerGet | ClientCommand::MixerVolume { .. } => crate::mixer::handle(cmd),
         ClientCommand::DiscordGet
         | ClientCommand::DiscordSetup { .. }
         | ClientCommand::DiscordConnect

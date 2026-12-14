@@ -2,6 +2,7 @@ import { useRef, useState, useEffect, useMemo } from 'react'
 import { useTelemetryStore } from '../../stores/telemetryStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { colors, fonts } from '../../styles/theme'
+import { isRaceSession } from '../../utils/session'
 import { getClassColor } from '../../utils/classColors'
 import { DAMAGE_ZONES, dentPct } from '../../utils/damage'
 import { hexAlpha, fmtSec, fmtLap, fmtTimeDiff, sectorColor, bestS2, SECTOR_SB } from '../../utils/lapFormat'
@@ -115,7 +116,7 @@ export default function Standings() {
   const settingClassFilter  = useSettingsStore((s) => s.standingsClassFilter)
   const settingGapMode      = useSettingsStore((s) => s.standingsGapMode)
 
-  const isRace = sessionType?.toLowerCase().includes('race') ?? false
+  const isRace = isRaceSession(sessionType)
 
   // Build compound lookup: driver id → compound name
   const compoundById = useMemo(() => {

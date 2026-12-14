@@ -19,8 +19,10 @@ import type { ConnectionStatus } from '../hooks/useWebSocket'
 export interface LapTracking {
   prevTotalLaps: number
   prevPlayerId: number
-  /** LMU kept saying the lap being driven is invalid for INVALID_HOLD_SEC. */
-  curLapInvalid: boolean
+  /** LMU's invalid flag has been on for INVALID_HOLD_SEC without a break. */
+  flagHeld: boolean
+  /** Same for "lap counts but not its time". */
+  noTimeHeld: boolean
   /** The lap being driven started in the pits (an outlap). */
   curLapFromPits: boolean
   /** Since when (telemetry ET) LMU's invalid flag has been on without a break; null = off. */
@@ -48,8 +50,16 @@ export const INVALID_HOLD_SEC = 3
  */
 const LINE_WINDOW_SEC = 0.5
 
+/**
+ * The lap being driven shows as invalid: one of LMU's two signals has been on
+ * for INVALID_HOLD_SEC and still is. When LMU takes a warning back the signal
+ * goes off, and so does this.
+ */
+export const lapShownInvalid = (tr: LapTracking): boolean => tr.flagHeld || tr.noTimeHeld
+
 const freshLap = (prev: LapTracking | null, prevTotalLaps: number, prevPlayerId: number, fromPits: boolean): LapTracking => ({
-  prevTotalLaps, prevPlayerId, curLapInvalid: false, curLapFromPits: fromPits, flagOnSince: null, noTimeSince: null,
+  prevTotalLaps, prevPlayerId, flagHeld: false, noTimeHeld: false,
+  curLapFromPits: fromPits, flagOnSince: null, noTimeSince: null,
   lastFlagOnEt: prev?.lastFlagOnEt ?? null, lastCountFlag: prev?.lastCountFlag ?? null,
 })
 
@@ -132,6 +142,8 @@ interface TelemetrySection {
   headlights: boolean
   pit_limiter: boolean
   lap_invalidated: boolean
+  /** LMU's model name for the car, e.g. "Ferrari 296 GT3"; '' = unknown. */
+  vehicle_model: string
 }
 
 interface ScoringSection {
@@ -248,6 +260,7 @@ const defaultTelemetry: TelemetrySection = {
   headlights: false,
   pit_limiter: false,
   lap_invalidated: false,
+  vehicle_model: '',
 }
 
 const defaultScoring: ScoringSection = {
@@ -414,17 +427,23 @@ export const useTelemetryStore = create<TelemetryStore>((set, get) => ({
             headlights: msg.headlights ?? false,
             pit_limiter: msg.pit_limiter ?? false,
             lap_invalidated: msg.lap_invalidated ?? false,
+            vehicle_model: msg.vehicle_model ?? '',
           },
-          // The live lap turns red once the flag has stayed on (INVALID_HOLD_SEC).
-          // The last time the flag was on is kept for the verdict at the line:
-          // LMU clears its flag there, before the scoring update that completes
-          // the lap.
+          // The live lap turns red once the flag has stayed on (INVALID_HOLD_SEC),
+          // and white again as soon as LMU takes it back. The last time the flag
+          // was on is kept for the verdict at the line: LMU clears its flag
+          // there, before the scoring update that completes the lap.
           ...(() => {
             const tr = get()._lapTracking
             const [since, held] = hold(!!msg.lap_invalidated, tr.flagOnSince, msg.current_et)
             const lastOn = msg.lap_invalidated ? msg.current_et : tr.lastFlagOnEt
-            if (since === tr.flagOnSince && lastOn === tr.lastFlagOnEt && !(held && !tr.curLapInvalid)) return {}
-            return { _lapTracking: { ...tr, flagOnSince: since, lastFlagOnEt: lastOn, curLapInvalid: tr.curLapInvalid || held } }
+            if (since === tr.flagOnSince && lastOn === tr.lastFlagOnEt && held === tr.flagHeld) return {}
+            return {
+              _lapTracking: {
+                ...tr, flagOnSince: since, lastFlagOnEt: lastOn,
+                flagHeld: held,
+              },
+            }
           })(),
         })
         break
@@ -440,8 +459,8 @@ export const useTelemetryStore = create<TelemetryStore>((set, get) => ({
             // outlap gets that too, so it only counts on a lap started on track.
             {
               const [since, held] = hold(player.count_lap_flag === 1 && !tracking.curLapFromPits, tracking.noTimeSince, msg.session_time)
-              if (since !== tracking.noTimeSince || (held && !tracking.curLapInvalid)) {
-                tracking = { ...tracking, noTimeSince: since, curLapInvalid: tracking.curLapInvalid || held }
+              if (since !== tracking.noTimeSince || held !== tracking.noTimeHeld) {
+                tracking = { ...tracking, noTimeSince: since, noTimeHeld: held }
               }
             }
             const countFlagBefore = tracking.lastCountFlag

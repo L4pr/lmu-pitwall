@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { useTelemetryStore } from '../../stores/telemetryStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { colors, fonts } from '../../styles/theme'
+import { isRaceSession } from '../../utils/session'
 import { estimateLapTime, isValidLapTime, veConsumptionPerLap } from '../../utils/fuelMath'
 import { lapsToFinish, raceProgress } from '../../utils/pitStrategy'
 
@@ -105,7 +106,7 @@ export default function FuelManager() {
   // In a timed race the finish waits for the overall leader to take the flag
   // (see timedRaceCrossings); lapReserve is user-configurable.
   const race = raceProgress({
-    isRace: (sessionType ?? '').toLowerCase().includes('race'),
+    isRace: isRaceSession(sessionType),
     timed: sessionLaps <= 0 && sessionMinutes > 0,
     vehicles: scoring.vehicles,
     myId: scoring.player_vehicle_id,
@@ -231,7 +232,7 @@ export default function FuelManager() {
     : null
 
   // --- Pit Lap Planner ---
-  const isRace = sessionType?.toLowerCase().includes('race') ?? false
+  const isRace = isRaceSession(sessionType)
   void isRace
 
   const raceLapsRemaining: number | null = (() => {

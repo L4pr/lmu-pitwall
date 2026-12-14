@@ -60,6 +60,8 @@ export interface VehicleScoring {
   cur_sector2: number       // current lap S1+S2 (if already passed)
   best_sector1: number      // personal best S1
   best_sector2: number      // personal best S1+S2
+  best_lap_sector1?: number // S1 of the best lap itself (best_sector1 may come from another lap); -1 = none
+  best_lap_sector2?: number // S1+S2 of the best lap itself; -1 = none
   lap_start_et: number      // session ET when this lap started
   // Car identification
   car_number: number        // slot/car ID used as car number
@@ -170,6 +172,7 @@ export interface TelemetryUpdate {
   headlights?: boolean            // headlights on
   pit_limiter?: boolean           // pit speed limiter engaged
   lap_invalidated?: boolean       // current lap invalidated
+  vehicle_model?: string          // LMU's model name for the car, e.g. "Ferrari 296 GT3"
 }
 
 export interface ScoringUpdate {

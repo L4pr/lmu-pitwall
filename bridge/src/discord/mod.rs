@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tracing::{info, warn};
 
-use crate::protocol::messages::{ClientCommand, DiscordChannel, ServerMessage};
+use crate::protocol::messages::{ClientCommand, DiscordChannel, DiscordMember, ServerMessage};
 
 const TOKEN_URL: &str = "https://discord.com/api/oauth2/token";
 /// Must be one of the Redirects of the user's Discord app (OAuth2 page).
@@ -221,10 +221,11 @@ impl Inner {
         Err(Fail::NotRunning)
     }
 
-    /// The voice chat you're in, with its server's name, noted for the recents.
-    fn current_channel(&mut self) -> Result<Option<DiscordChannel>, Fail> {
+    /// The voice chat you're in (with its server's name, noted for the
+    /// recents) and who is in it.
+    fn current_channel(&mut self) -> Result<(Option<DiscordChannel>, Vec<DiscordMember>), Fail> {
         let data = self.rpc("GET_SELECTED_VOICE_CHANNEL", json!({}))?;
-        let Some(mut ch) = api::channel_from_json(&data) else { return Ok(None) };
+        let Some(mut ch) = api::channel_from_json(&data) else { return Ok((None, Vec::new())) };
         if let Some(gid) = ch.guild_id.clone() {
             ch.guild_name = self.guild_name(&gid);
         }
@@ -233,7 +234,7 @@ impl Inner {
             self.saved.recents = remembered;
             self.saved.save();
         }
-        Ok(Some(ch))
+        Ok((Some(ch), api::members_from_json(&data)))
     }
 
     fn guild_name(&mut self, guild_id: &str) -> Option<String> {
@@ -252,6 +253,7 @@ impl Inner {
         let mut error = error.or_else(|| self.login_error.take());
         let mut running = false;
         let mut channel = None;
+        let mut members = Vec::new();
         let (mut mute, mut deaf) = (None, None);
         if self.setup() && self.saved.refresh_token.is_some() {
             let result = self.current_channel().and_then(|ch| {
@@ -259,9 +261,10 @@ impl Inner {
                 Ok((ch, api::voice_from_json(&voice)))
             });
             match result {
-                Ok((ch, (m, d))) => {
+                Ok(((ch, who), (m, d))) => {
                     running = true;
                     channel = ch;
+                    members = who;
                     mute = m;
                     deaf = d;
                 }
@@ -285,6 +288,7 @@ impl Inner {
             client_id: self.saved.client_id.clone(),
             redirect_uri: REDIRECT_URI.into(),
             channel,
+            members,
             mute,
             deaf,
             recents: self.saved.recents.iter().take(api::SHOWN_RECENTS).cloned().collect(),

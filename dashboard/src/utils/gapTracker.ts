@@ -6,6 +6,8 @@
 // progress (laps + fraction of a lap) is sampled with the session clock at
 // each scoring update (5 Hz), so the gap is known everywhere on the lap.
 
+import type { VehicleScoring } from '../types/telemetry'
+
 interface Sample {
   progress: number // laps, fractional
   t: number        // session time (s)
@@ -65,12 +67,76 @@ export class GapTracker {
     // When was the front car where the back car is now?
     const p = bNow.progress
     if (p > fNow.progress) return null // the "front" car is behind on the road
-    if (p < f[0].progress) return null // not sampled that far back yet
-    let i = f.length - 1
-    while (i > 0 && f[i - 1].progress > p) i--
-    const a = f[i - 1] ?? f[i]
-    const c = f[i]
-    const t = c.progress === a.progress ? c.t : a.t + ((p - a.progress) / (c.progress - a.progress)) * (c.t - a.t)
+    const t = timeAt(f, p)
+    if (t === null) return null // not sampled that far back yet
     return Math.max(0, bNow.t - t)
   }
+
+  /**
+   * How the gap from `frontId` to `backId` changed over the last lap: the gap
+   * now minus the gap at this same place on the track one lap ago. Positive:
+   * the back car lost time; negative: it gained. Comparing the same place
+   * keeps out the corners where one car is always quicker than the other.
+   * null until both cars have a lap of samples, or when the two swapped
+   * places on the road during that lap.
+   */
+  trend(frontId: number, backId: number): number | null {
+    const now = this.gap(frontId, backId)
+    if (typeof now !== 'number') return null
+    const f = this.cars.get(frontId)!
+    const b = this.cars.get(backId)!
+    const p = b[b.length - 1].progress - 1
+    const tb = timeAt(b, p)
+    const tf = timeAt(f, p)
+    if (tb === null || tf === null || tf > tb) return null
+    return now - (tb - tf)
+  }
+}
+
+/** Session time at which a car was at `p` laps (interpolated); null if not sampled. */
+function timeAt(s: readonly Sample[], p: number): number | null {
+  if (!s.length || p < s[0].progress || p > s[s.length - 1].progress) return null
+  // Progress never goes down within a car's samples (update() starts over
+  // when it would), so binary search for the first sample past p.
+  let lo = 0, hi = s.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (s[mid].progress > p) hi = mid
+    else lo = mid + 1
+  }
+  const i = Math.min(lo, s.length - 1)
+  const a = s[i - 1] ?? s[i]
+  const c = s[i]
+  return c.progress === a.progress ? c.t : a.t + ((p - a.progress) / (c.progress - a.progress)) * (c.t - a.t)
+}
+
+/**
+ * Gap from `front` to `back` (back is behind): seconds, or "1L" when a lap or
+ * more down. Races use the live gap on track (see GapTracker), falling back on
+ * LMU's timing while that isn't measured yet; other sessions compare best laps.
+ */
+export function gapBetween(front: VehicleScoring | undefined, back: VehicleScoring | undefined, isRace: boolean, live: GapTracker): number | string | null {
+  if (!front || !back) return null
+  if (isRace) {
+    const g = live.gap(front.id, back.id)
+    if (g !== null) return g
+    if (back.laps_behind_leader !== front.laps_behind_leader) return null
+    const t = back.time_behind_leader - front.time_behind_leader
+    return t >= 0 ? t : null
+  }
+  if (front.best_lap_time <= 0 || back.best_lap_time <= 0) return null
+  return back.best_lap_time - front.best_lap_time
+}
+
+/** A gap that changed less than this over the last lap counts as steady. */
+export const GAP_TREND_MIN = 0.05
+
+/**
+ * Whether a gap's change over the last lap (GapTracker.trend) is good for
+ * you: 1 good, -1 bad, 0 steady or unknown. To a car behind you a growing gap
+ * is good; to a car ahead a shrinking one is.
+ */
+export function trendForYou(trend: number | null, youAreBehind: boolean): 1 | -1 | 0 {
+  if (trend === null || Math.abs(trend) < GAP_TREND_MIN) return 0
+  return (trend > 0) !== youAreBehind ? 1 : -1
 }
