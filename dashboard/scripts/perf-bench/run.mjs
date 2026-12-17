@@ -2,6 +2,7 @@
 //
 //   npm run build
 //   node scripts/perf-bench/run.mjs <label> [vsync|uncapped] [seconds=30] [all|map|chart|none]
+//   (env BENCH_FPS_LIMIT=30|60|0 sets the dashboard's FPS Limit; BENCH_DIST=<folder> serves another build)
 //
 // Starts the fake bridge, the built dashboard and a separate Chrome (own
 // profile, so your normal Chrome is untouched), lays out the Race widgets plus
@@ -158,7 +159,13 @@ async function main() {
     },
     version: 0,
   }
-  const settings = { state: { wsHost: '127.0.0.1', wsPort: BRIDGE_PORT, viewMode: 'widgets' }, version: 0 }
+  // BENCH_FPS_LIMIT: the dashboard's Settings > FPS Limit (0 = Unlocked). Left
+  // out, the dashboard uses its own default.
+  const fpsLimit = process.env.BENCH_FPS_LIMIT ? { fpsLimit: Number(process.env.BENCH_FPS_LIMIT) } : {}
+  const settings = { state: { wsHost: '127.0.0.1', wsPort: BRIDGE_PORT, viewMode: 'widgets', ...fpsLimit },
+    // Version 0 is what builds from before the FPS limit worked understand; the
+    // newer build moves a saved 0 (Unlocked) to 60 then, so only that needs 1.
+    version: fpsLimit.fpsLimit === 0 ? 1 : 0 }
   const key = 'lmu-trackmap-' + TRACK_NAME.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase()
   await evaluate(`localStorage.clear();
     localStorage.setItem('lmu-layout-store', ${JSON.stringify(JSON.stringify(layout))});
@@ -197,7 +204,7 @@ async function main() {
   const pct = (s) => +((s / wall / cores) * 100).toFixed(2)
   const perSec = (k) => +(((m1[k] - m0[k]) / wall) * 1000).toFixed(1)   // ms of main-thread time per second
   const result = {
-    label, mode, widgets, at: new Date().toISOString(), seconds: +wall.toFixed(1), cores, rafPerSecond: fps,
+    label, mode, widgets, fpsLimit: process.env.BENCH_FPS_LIMIT ?? null, at: new Date().toISOString(), seconds: +wall.toFixed(1), cores, rafPerSecond: fps,
     cpuPct: pct(Object.values(byKind).reduce((a, b) => a + b, 0)),
     cpuPctByProcess: Object.fromEntries(Object.entries(byKind).map(([k, v]) => [k, pct(v)])),
     gpuPct: gpu.avg === null ? null : +gpu.avg.toFixed(2),

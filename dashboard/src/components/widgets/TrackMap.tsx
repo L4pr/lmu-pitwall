@@ -581,7 +581,6 @@ export default function TrackMap() {
                 style={{
                   position: 'absolute', left: 0, top: 0, width: size, height: size,
                   opacity: 0, willChange: 'transform', pointerEvents: 'none',
-                  zIndex: v.isPlayer ? 1 : 0,
                 }}
               >
                 <svg viewBox={`${-MARKER_BOX / 2} ${-MARKER_BOX / 2} ${MARKER_BOX} ${MARKER_BOX}`} width="100%" height="100%" style={{ display: 'block', overflow: 'visible' }}>

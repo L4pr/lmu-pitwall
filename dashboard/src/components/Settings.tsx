@@ -369,8 +369,8 @@ export default function Settings({ open, onClose }: Props) {
               />
             </Row>
             <p style={{ fontFamily: fonts.body, fontSize: 15, color: colors.textMuted, margin: 0 }}>
-              How often moving things (track map cars, input chart) are redrawn. 30 uses the least
-              CPU/GPU; Unlocked follows the monitor, which can be 144+ times a second.
+              How often the track map cars and the input chart are redrawn. 60 is smooth and light;
+              30 saves only a little more. Unlocked follows the monitor, which can be 144+ times a second.
             </p>
             <Row label="Input Chart FPS">
               <SegmentControl
