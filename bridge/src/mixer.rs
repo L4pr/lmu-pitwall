@@ -1,9 +1,12 @@
 //! Per-app volume on the PC (what the Windows volume mixer shows) for Le Mans
 //! Ultimate, Discord and Spotify. An app only shows up once it has made
 //! sound since it started: before that Windows has no volume for it.
+//! Also which sound devices are the PC's defaults (see sound_devices.rs).
 //! Blocking calls: run from `spawn_blocking`.
 
 use crate::protocol::messages::{ClientCommand, MixerApp, ServerMessage};
+use crate::protocol::messages::SoundDefaults;
+use crate::sound_devices;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum App {
@@ -75,15 +78,23 @@ pub fn summarize(sessions: &[Session]) -> Vec<MixerApp> {
 /// Handle a `mixer_*` command.
 pub fn handle(cmd: ClientCommand) -> ServerMessage {
     let mut error = None;
-    if let ClientCommand::MixerVolume { app, percent } = &cmd {
-        match App::from_key(app) {
+    match &cmd {
+        ClientCommand::MixerVolume { app, percent } => match App::from_key(app) {
             Some(a) => {
                 if let Err(e) = sys::set_volume(a, f32::from((*percent).min(100)) / 100.0) {
                     error = Some(format!("Couldn't set the volume: {e}"));
                 }
             }
             None => error = Some(format!("Unknown app {app}")),
+        },
+        ClientCommand::MixerOutput { main, comms } => error = sound_devices::set_output(main, comms).err(),
+        ClientCommand::MixerMic { id } => error = sound_devices::set_mic(id).err(),
+        ClientCommand::MixerSwitchesSet { switches } => {
+            if let Err(e) = sound_devices::save_switches(switches) {
+                error = Some(format!("Couldn't save the sound switches: {e}"));
+            }
         }
+        _ => {}
     }
     let apps = match sys::sessions() {
         Ok(s) => summarize(&s),
@@ -92,7 +103,14 @@ pub fn handle(cmd: ClientCommand) -> ServerMessage {
             Vec::new()
         }
     };
-    ServerMessage::MixerState { apps, error }
+    let (devices, defaults) = match sound_devices::current() {
+        Ok(now) => now,
+        Err(e) => {
+            error.get_or_insert(format!("Couldn't read the sound devices: {e}"));
+            (Vec::new(), SoundDefaults::default())
+        }
+    };
+    ServerMessage::MixerState { apps, error, devices, defaults, switches: sound_devices::load_switches() }
 }
 
 #[cfg(windows)]

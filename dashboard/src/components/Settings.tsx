@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect } from 'react'
+import { useCallback, useRef, useState, useEffect } from 'react'
 import { useSettingsStore, SETTINGS_DEFAULTS } from '../stores/settingsStore'
 import type { FpsLimit, InputChartFps, SpeedUnit, TempUnit, PressureUnit, FuelUnit, ClockFormat, DamageDetail, WeatherDetail, TrackMapDetail, BattleMode, BattleValueMode, StandingsClassFilter, StandingsGapMode } from '../stores/settingsStore'
 import { colors, fonts } from '../styles/theme'
@@ -7,7 +7,8 @@ import { useWakeLockStatus } from '../hooks/useWakeLock'
 import { useTelemetryStore } from '../stores/telemetryStore'
 import { fmtLap } from '../utils/lapFormat'
 import { useSpotifyStore } from '../stores/spotifyStore'
-import { useDiscordStore } from '../stores/discordStore'
+import { useDiscordStore, type MicPreset, type SoundDevice, type SoundPreset, type SoundSwitches } from '../stores/discordStore'
+import { findDevice } from '../utils/soundSwitch'
 
 interface Props {
   open: boolean
@@ -351,6 +352,8 @@ export default function Settings({ open, onClose }: Props) {
           <SpotifySection />
 
           <DiscordSection />
+
+          <SoundSwitchSection />
 
           {/* Performance */}
           <Section title="Performance">
@@ -839,6 +842,154 @@ function DiscordSection() {
       )}
       {state?.error && <p style={{ ...text, color: colors.accent }}>{state.error}</p>}
     </Section>
+  )
+}
+
+// ---------- Sound switches ----------
+
+/** Wait this long after the last keystroke before saving on the PC. */
+const SWITCH_SAVE_MS = 400
+const switchText: React.CSSProperties = { fontFamily: fonts.body, fontSize: 15, color: colors.textMuted, margin: 0, lineHeight: 1.45 }
+
+/** The Voice screen's sound and mic switches. Saved on the PC, so whatever is
+ *  set here (on the PC or a tablet) shows on every screen. */
+function SoundSwitchSection() {
+  const mixer = useDiscordStore((s) => s.mixer)
+  const send = useDiscordStore((s) => s.send)
+  // What you changed here; until then what the PC has saved.
+  const [draft, setDraft] = useState<SoundSwitches | null>(null)
+  const pending = useRef<SoundSwitches | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+
+  // Ask now and every few seconds, so a device plugged in shows up.
+  useEffect(() => {
+    send({ command: 'mixer_get' })
+    const id = setInterval(() => send({ command: 'mixer_get' }), 3000)
+    return () => clearInterval(id)
+  }, [send])
+
+  const flush = useCallback(() => {
+    window.clearTimeout(timer.current)
+    if (pending.current) send({ command: 'mixer_switches_set', switches: pending.current })
+    pending.current = null
+  }, [send])
+  // Closing Settings saves what's still waiting.
+  useEffect(() => flush, [flush])
+
+  const sw = draft ?? mixer?.switches ?? null
+  const devices = mixer?.devices ?? null
+
+  const change = (next: SoundSwitches) => {
+    setDraft(next)
+    pending.current = next
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(flush, SWITCH_SAVE_MS)
+  }
+
+  return (
+    <Section title="Sound switches">
+      <p style={switchText}>
+        Buttons on the Voice screen that move the PC's sound or microphone between two devices, e.g. a
+        headset and a speaker. Type a device's name, or part of it ("Arctis"). Saved on the PC, so every
+        screen gets them.
+      </p>
+      {!sw ? (
+        <p style={switchText}>Asking the bridge…</p>
+      ) : (
+        <>
+          <Row label="Sound switch"><OnOff on={sw.sound_on} onChange={(on) => change({ ...sw, sound_on: on })} /></Row>
+          {sw.sound_on && sw.sound.map((p, i) => {
+            const set = (patch: Partial<SoundPreset>) =>
+              change({ ...sw, sound: pairWith(sw.sound, i, { ...p, ...patch }) })
+            return (
+              <ChoiceBox key={i} title={`Choice ${i + 1}`}>
+                <SwitchField label="Button name" value={p.label} placeholder={p.main.trim() || 'e.g. Headset'} onChange={(label) => set({ label })} />
+                <DeviceField label="Sound" value={p.main} devices={devices} input={false} placeholder="e.g. Arctis Pro Wireless Game" onChange={(main) => set({ main })} />
+                <DeviceField label="Calls" value={p.comms} devices={devices} input={false} placeholder="Same as Sound" onChange={(comms) => set({ comms })} />
+              </ChoiceBox>
+            )
+          })}
+          <Row label="Mic switch"><OnOff on={sw.mic_on} onChange={(on) => change({ ...sw, mic_on: on })} /></Row>
+          {sw.mic_on && sw.mic.map((p, i) => {
+            const set = (patch: Partial<MicPreset>) =>
+              change({ ...sw, mic: pairWith(sw.mic, i, { ...p, ...patch }) })
+            return (
+              <ChoiceBox key={i} title={`Choice ${i + 1}`}>
+                <SwitchField label="Button name" value={p.label} placeholder={p.device.trim() || 'e.g. Headset'} onChange={(label) => set({ label })} />
+                <DeviceField label="Microphone" value={p.device} devices={devices} input placeholder="e.g. Fifine" onChange={(device) => set({ device })} />
+              </ChoiceBox>
+            )
+          })}
+          {/* Suggestions for the device fields: what the PC has now. */}
+          <datalist id="pitwall-sound-outputs">
+            {devices?.filter((d) => !d.input).map((d) => <option key={d.id} value={d.name} />)}
+          </datalist>
+          <datalist id="pitwall-sound-mics">
+            {devices?.filter((d) => d.input).map((d) => <option key={d.id} value={d.name} />)}
+          </datalist>
+        </>
+      )}
+      {mixer?.error && <p style={{ ...switchText, color: colors.accent }}>{mixer.error}</p>}
+    </Section>
+  )
+}
+
+function OnOff({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <SegmentControl
+      value={on ? 'on' : 'off'}
+      options={[{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]}
+      onChange={(v) => onChange(v === 'on')}
+    />
+  )
+}
+
+/** The pair with item `i` replaced. */
+function pairWith<T>(pair: [T, T], i: number, item: T): [T, T] {
+  return i === 0 ? [item, pair[1]] : [pair[0], item]
+}
+
+function ChoiceBox({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div style={{ border: `1px solid ${colors.border}`, borderRadius: 6, padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <span style={{ fontFamily: fonts.body, fontSize: 14, letterSpacing: 1, color: colors.textMuted }}>{title.toUpperCase()}</span>
+      {children}
+    </div>
+  )
+}
+
+function SwitchField({ label, value, placeholder, onChange, list }: {
+  label: string; value: string; placeholder: string; onChange: (v: string) => void; list?: string
+}) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <span style={{ fontFamily: fonts.body, fontSize: 16, color: colors.text, width: 104, flexShrink: 0 }}>{label}</span>
+      <input
+        value={value}
+        list={list}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        style={{ ...inputStyle, fontFamily: fonts.body, fontSize: 16, flex: 1, minWidth: 0, width: 'auto' }}
+      />
+    </div>
+  )
+}
+
+/** A device name field, with which PC device it matches underneath. */
+function DeviceField({ label, value, devices, input, placeholder, onChange }: {
+  label: string; value: string; devices: SoundDevice[] | null; input: boolean; placeholder: string; onChange: (v: string) => void
+}) {
+  const found = devices && value.trim() ? findDevice(devices, value, input) : null
+  return (
+    <>
+      <SwitchField label={label} value={value} placeholder={placeholder} onChange={onChange}
+        list={input ? 'pitwall-sound-mics' : 'pitwall-sound-outputs'} />
+      {devices && value.trim() && (
+        <span style={{ ...switchText, fontSize: 14, marginLeft: 112, color: found ? colors.textMuted : colors.accent }}>
+          {found ? `✓ ${found.name}` : 'Not found on the PC'}
+        </span>
+      )}
+    </>
   )
 }
 

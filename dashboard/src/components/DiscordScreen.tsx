@@ -1,19 +1,23 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { colors, fonts } from '../styles/theme'
 import { useTelemetryStore } from '../stores/telemetryStore'
-import { useDiscordStore, type DiscordChannel, type DiscordMember, type DiscordState, type MixerApp } from '../stores/discordStore'
+import { useDiscordStore, type DiscordChannel, type DiscordMember, type DiscordState, type MixerApp, type MixerState } from '../stores/discordStore'
+import { activeMic, activeSound, presetLabel, resolveMic, resolveSound } from '../utils/soundSwitch'
 import BigButton from './BigButton'
 
 const POLL_MS = 2000
 /** Each − or + tap changes an app's volume this much. */
 const VOLUME_STEP = 10
 const RED = '#ef4444'
+/** How long a switch problem (device not found) stays in the sound card's title. */
+const PROBLEM_MS = 6000
 
 const send = (...a: Parameters<ReturnType<typeof useDiscordStore.getState>['send']>) =>
   useDiscordStore.getState().send(...a)
 
 /** The Discord screen: mute, deafen, leave and join recent voice chats on the PC,
- *  and the volume of Le Mans Ultimate, Discord and Spotify. */
+ *  the volume of Le Mans Ultimate, Discord and Spotify, and which headset/mic
+ *  the PC uses. */
 export default function DiscordScreen({ onClose }: { onClose: () => void }) {
   const state = useDiscordStore((s) => s.state)
   const busy = useDiscordStore((s) => s.busy)
@@ -76,7 +80,7 @@ export default function DiscordScreen({ onClose }: { onClose: () => void }) {
           )}
           {mixer && (
             <div style={{ gridColumn: state && ready && state.running ? 2 : '1 / -1', display: 'flex' }}>
-              <Mixer apps={mixer.apps} error={mixer.error} />
+              <Mixer mixer={mixer} />
             </div>
           )}
         </div>
@@ -273,11 +277,29 @@ function Members({ list, inChannel }: { list: DiscordMember[]; inChannel: boolea
   )
 }
 
-function Mixer({ apps, error }: { apps: MixerApp[]; error: string | null }) {
+function Mixer({ mixer }: { mixer: MixerState }) {
+  const { apps, error, devices, defaults, switches } = mixer
+  // Why a switch tap couldn't be sent (device not found), shown for a while.
+  const [problem, setProblem] = useState<string | null>(null)
+  const tell = (msg: string) => {
+    setProblem(msg)
+    setTimeout(() => setProblem((p) => (p === msg ? null : p)), PROBLEM_MS)
+  }
+  const pickSound = (i: number) => {
+    const r = resolveSound(devices, switches.sound[i])
+    if ('error' in r) tell(r.error)
+    else { setProblem(null); send({ command: 'mixer_output', ...r }) }
+  }
+  const pickMic = (i: number) => {
+    const r = resolveMic(devices, switches.mic[i])
+    if ('error' in r) tell(r.error)
+    else { setProblem(null); send({ command: 'mixer_mic', ...r }) }
+  }
+  const shown = Number(switches.sound_on) + Number(switches.mic_on)
   return (
     <div style={{ ...card, flex: 1, gap: 10 }}>
-      <div style={{ fontFamily: fonts.body, fontSize: 16, color: error ? colors.accent : colors.textMuted, letterSpacing: 1 }}>
-        {error ?? 'APP SOUND ON THE PC'}
+      <div style={{ fontFamily: fonts.body, fontSize: 16, color: problem || error ? colors.accent : colors.textMuted, letterSpacing: 1 }}>
+        {problem ?? error ?? 'APP SOUND ON THE PC'}
       </div>
       {apps.length === 0 ? (
         <div style={{ fontFamily: fonts.body, fontSize: 20, color: colors.textMuted }}>
@@ -288,7 +310,48 @@ function Mixer({ apps, error }: { apps: MixerApp[]; error: string | null }) {
           {apps.map((a) => <AppVolume key={a.app} app={a} />)}
         </div>
       )}
+      {shown > 0 && (
+        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${shown}, minmax(0, 1fr))`, gap: 12 }}>
+          {switches.sound_on && (
+            <DeviceSwitch
+              what="SOUND"
+              iconPath={HEADPHONES}
+              names={switches.sound.map((p, i) => presetLabel(p.label, p.main, i))}
+              active={activeSound(devices, defaults, switches.sound)}
+              onPick={pickSound}
+            />
+          )}
+          {switches.mic_on && (
+            <DeviceSwitch
+              what="MIC"
+              iconPath={MIC}
+              names={switches.mic.map((p, i) => presetLabel(p.label, p.device, i))}
+              active={activeMic(devices, defaults, switches.mic)}
+              onPick={pickMic}
+            />
+          )}
+        </div>
+      )}
     </div>
+  )
+}
+
+/** Shows which of its two choices the PC's sound (or mic) is on; a tap moves
+ *  it to the other one (from neither: to the first). */
+function DeviceSwitch({ what, iconPath, names, active, onPick }: {
+  what: string; iconPath: string; names: string[]; active: number | null; onPick: (i: number) => void
+}) {
+  const next = active === 0 ? 1 : 0
+  return (
+    <BigButton onClick={() => onPick(next)} style={{ minHeight: 76, padding: '6px 14px', gap: 12, minWidth: 0 }}>
+      {icon(iconPath, 36)}
+      <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', minWidth: 0, lineHeight: 1.05 }}>
+        <span style={{ ...ellipsis, maxWidth: '100%', fontFamily: fonts.body, fontSize: 15, letterSpacing: 1, color: colors.textMuted }}>
+          {what} · TAP FOR {names[next]}
+        </span>
+        <span style={{ ...ellipsis, maxWidth: '100%', fontSize: 32 }}>{active === null ? 'OTHER' : names[active]}</span>
+      </span>
+    </BigButton>
   )
 }
 

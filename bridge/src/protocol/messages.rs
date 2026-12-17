@@ -407,6 +407,12 @@ pub enum ServerMessage {
         /// Le Mans Ultimate, Discord, Spotify: those that made sound since they started.
         apps: Vec<MixerApp>,
         error: Option<String>,
+        /// Every sound output and microphone plugged into the PC.
+        devices: Vec<SoundDevice>,
+        /// Which of them Windows uses now.
+        defaults: SoundDefaults,
+        /// The sound/mic switch settings, saved on the PC.
+        switches: SoundSwitches,
     },
 
     /// Reply to every `discord_*` command: Discord on the PC as it is now.
@@ -732,6 +738,13 @@ pub enum ClientCommand {
     MixerGet,
     /// Set one app's volume (`app`: lmu, discord or spotify; 0-100).
     MixerVolume { app: String, percent: u8 },
+    /// Make these the PC's default sound outputs (device ids from `MixerState`):
+    /// `main` for everything, `comms` for calls (Discord).
+    MixerOutput { main: String, comms: String },
+    /// Make this the PC's default microphone, for everything and for calls.
+    MixerMic { id: String },
+    /// Save the sound/mic switch settings (every screen gets them).
+    MixerSwitchesSet { switches: SoundSwitches },
 
     // -----------------------------------------------------------------------
     // Discord commands (Discord's local RPC, see discord/)
@@ -829,6 +842,60 @@ pub struct MixerApp {
     pub name: String,
     /// 0-100.
     pub volume: u8,
+}
+
+/// A sound output or microphone plugged into the PC.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SoundDevice {
+    /// Windows' id for it; what `mixer_output` / `mixer_mic` take.
+    pub id: String,
+    /// What Windows shows, e.g. `Speakers (Arctis Pro Wireless Game)`.
+    pub name: String,
+    /// A microphone, not an output.
+    pub input: bool,
+}
+
+/// The device id Windows uses now for each job (null: none set).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SoundDefaults {
+    /// "Default device" for sound: games, music, everything.
+    pub out_main: Option<String>,
+    /// "Default communication device" for sound: Discord and other calls.
+    pub out_comms: Option<String>,
+    pub mic_main: Option<String>,
+    pub mic_comms: Option<String>,
+}
+
+/// The Voice screen's sound and mic switches, set in Settings and saved on
+/// the PC so every screen shows the same. Devices are (part of) the name
+/// Windows shows; the dashboard matches them against `SoundDevice::name`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SoundSwitches {
+    pub sound_on: bool,
+    pub sound: [SoundPreset; 2],
+    pub mic_on: bool,
+    pub mic: [MicPreset; 2],
+}
+
+/// One choice of the sound switch.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SoundPreset {
+    /// Name on the button; empty = the device below.
+    pub label: String,
+    /// Sound for everything.
+    pub main: String,
+    /// Sound for calls (Discord); empty = the same as `main`.
+    pub comms: String,
+}
+
+/// One choice of the mic switch (for everything and for calls).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct MicPreset {
+    pub label: String,
+    pub device: String,
 }
 
 /// Someone in your Discord voice chat.

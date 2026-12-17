@@ -7,6 +7,7 @@ mod config;
 mod discord;
 mod mixer;
 mod secret_file;
+mod sound_devices;
 mod electronics;
 mod focus;
 mod fuel;
