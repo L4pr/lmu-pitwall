@@ -22,6 +22,8 @@ import PitStrategy from './PitStrategy'
 import SpotifyScreen from './SpotifyScreen'
 import DiscordScreen from './DiscordScreen'
 import StandingsScreen from './StandingsScreen'
+import WeatherScreen from './WeatherScreen'
+import { resolveWeatherIcon } from '../utils/weather'
 import { LapDeltaTracker } from '../utils/lapDelta'
 import { GapTracker, gapBetween, trendForYou } from '../utils/gapTracker'
 import { isValidLapTime } from '../utils/fuelMath'
@@ -204,6 +206,18 @@ function DashTextButton({ x, width, label, onClick }: { x: number; width: number
       <text x={x + width / 2} y={772} textAnchor="middle" fontFamily={fonts.heading} fontSize={40} letterSpacing={3} fill={YELLOW}>
         {label}
       </text>
+    </g>
+  )
+}
+
+/** The weather button: today's sky, live (rain, cloud), so a glance is enough; tap for the forecast. */
+function WeatherButton({ x, onClick }: { x: number; onClick: () => void }) {
+  const weather = useTelemetryStore((s) => s.session.weather)
+  const { Icon, color } = resolveWeatherIcon(weather?.rain_intensity ?? 0, undefined, weather?.dark_cloud ?? 0)
+  return (
+    <g onClick={(e) => { e.stopPropagation(); onClick() }} style={{ cursor: 'pointer' }}>
+      <rect x={x} y={728} width={110} height={62} rx={10} fill="#111" stroke={YELLOW} strokeWidth={3} />
+      <Icon x={x + 31} y={735} width={48} height={48} color={weather ? color : DIM} strokeWidth={2} />
     </g>
   )
 }
@@ -443,9 +457,9 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
   }, [])
 
   // The bottom-row buttons open a screen over the dash: STRATEGY the pit
-  // strategy, the music button Spotify, the headset Discord, STANDINGS your
-  // class's standings.
-  const [overlay, setOverlay] = useState<'strategy' | 'music' | 'voice' | 'standings' | null>(null)
+  // strategy, the music button Spotify, the headset Discord, the sky the
+  // weather, STANDINGS your class's standings.
+  const [overlay, setOverlay] = useState<'strategy' | 'music' | 'voice' | 'weather' | 'standings' | null>(null)
   const closeOverlay = useCallback(() => setOverlay(null), [])
 
   // Tap anywhere: show the exit / fullscreen buttons for a few seconds.
@@ -678,8 +692,9 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
             <ellipse cx={471} cy={774} rx={10} ry={8} />
           </g>
         </g>
-        <DashTextButton x={540} width={250} label="STRATEGY" onClick={() => setOverlay('strategy')} />
-        <DashTextButton x={805} width={245} label="STANDINGS" onClick={() => setOverlay('standings')} />
+        <WeatherButton x={530} onClick={() => setOverlay('weather')} />
+        <DashTextButton x={652} width={200} label="STRATEGY" onClick={() => setOverlay('strategy')} />
+        <DashTextButton x={864} width={196} label="STANDINGS" onClick={() => setOverlay('standings')} />
         <FuelWarnIcon x={1080} y={762} on={lowFuel} />
         <PitLimiterIcon x={1180} y={762} on={t.pit_limiter} />
         <HeadlightIcon x={1280} y={762} on={t.headlights} />
@@ -693,6 +708,7 @@ export default function CarDash({ onExit }: { onExit: () => void }) {
           {overlay === 'strategy' ? <PitStrategy onClose={closeOverlay} />
             : overlay === 'music' ? <SpotifyScreen onClose={closeOverlay} />
             : overlay === 'voice' ? <DiscordScreen onClose={closeOverlay} />
+            : overlay === 'weather' ? <WeatherScreen onClose={closeOverlay} />
             : <StandingsScreen gaps={gaps} onClose={closeOverlay} />}
         </div>
       )}

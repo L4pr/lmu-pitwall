@@ -73,14 +73,30 @@ function carState(c, t) {
 const fuelLeft = (t) => Math.max(5, 90 - t * 0.03)
 const energyLeft = (t) => Math.max(0.05, 0.9 - t * 0.0008)
 
+// Rain sets in slowly and the track gets wetter, so every weather view has
+// something to show; the forecast says it will get worse, then clear up.
+function weather(t) {
+  const rain = Math.min(0.6, Math.max(0, (t - 10) / 300))
+  const wet = Math.min(0.5, Math.max(0, (t - 20) / 400))
+  return {
+    air_temp: 22 - rain * 4, track_temp: 31 - rain * 9, rain_intensity: rain, dark_cloud: 0.3 + rain,
+    avg_path_wetness: wet, min_path_wetness: wet * 0.7, max_path_wetness: wet * 1.2, cloudiness: 0.4,
+    forecast: [
+      { sky_type: 2, temperature: 22, rain_chance: 0 }, { sky_type: 6, temperature: 20, rain_chance: 0.4 },
+      { sky_type: 8, temperature: 18, rain_chance: 0.8 }, { sky_type: 4, temperature: 19, rain_chance: 0.3 },
+      { sky_type: 1, temperature: 21, rain_chance: 0.05 },
+    ],
+  }
+}
+
 function connectionStatus() {
   return { type: 'ConnectionStatus', game_connected: true, plugin_version: 'bench', telemetry_valid: true, telemetry_warning: null }
 }
 
-function sessionInfo() {
+function sessionInfo(t = et()) {
   return {
     type: 'SessionInfo', track_name: TRACK_NAME, track_length: TRACK_LENGTH,
-    weather: { air_temp: 22, track_temp: 31, rain_intensity: 0, dark_cloud: 0.2, avg_path_wetness: 0, min_path_wetness: 0, max_path_wetness: 0, cloudiness: 0.2, forecast: [] },
+    weather: weather(t),
     session_laps: 0, session_minutes: 60, historical_best_lap: 98.5,
   }
 }
