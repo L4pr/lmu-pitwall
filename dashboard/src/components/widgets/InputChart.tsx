@@ -1,6 +1,7 @@
 import { useRef, useEffect, useState } from 'react'
 import { useTelemetryStore } from '../../stores/telemetryStore'
 import { useSettingsStore } from '../../stores/settingsStore'
+import { onFrame } from '../../utils/frameLoop'
 import { colors, fonts } from '../../styles/theme'
 
 type Channel = 'THR' | 'BRK' | 'CLT' | 'STEER' | 'GX' | 'GZ' | 'REGEN'
@@ -53,7 +54,6 @@ export default function InputChart() {
   const canvasRef  = useRef<HTMLCanvasElement>(null)
   const wrapperRef = useRef<HTMLDivElement>(null)
   const samplesRef = useRef<Sample[]>([])
-  const animRef    = useRef<number>(0)
   const sizeRef    = useRef<{ w: number; h: number }>({ w: 0, h: 0 })
 
   const [active, setActive] = useState<Set<Channel>>(() => {
@@ -81,15 +81,7 @@ export default function InputChart() {
 
   // REGEN toggle only appears once we observe regen > 0 in the current session
   const [regenAvailable, setRegenAvailable] = useState(false)
-
-  // ── pull latest telemetry ─────────────────────────────────────────────────
-  const throttle   = useTelemetryStore((s) => s.telemetry.throttle)
-  const brake      = useTelemetryStore((s) => s.telemetry.brake)
-  const clutch     = useTelemetryStore((s) => s.telemetry.clutch)
-  const steering   = useTelemetryStore((s) => s.telemetry.steering)
-  const localAccel = useTelemetryStore((s) => s.telemetry.local_accel)
-  const regenKw        = useTelemetryStore((s) => s.electronics.regen)
-  const inputChartFps  = useSettingsStore((s) => s.inputChartFps)
+  const inputChartFps = useSettingsStore((s) => s.inputChartFps)
 
   // ── track container size via ResizeObserver ───────────────────────────────
   useEffect(() => {
@@ -103,95 +95,135 @@ export default function InputChart() {
     return () => ro.disconnect()
   }, [])
 
-  // ── push sample on every telemetry tick ───────────────────────────────────
+  // ── a sample per telemetry update, straight from the store ────────────────
+  // Not through React: re-rendering this widget 20+ times a second only to
+  // remember a number was most of what it cost.
   useEffect(() => {
-    if (regenKw > 0) setRegenAvailable(true)
+    let regenSeen = false
+    return useTelemetryStore.subscribe((state, prev) => {
+      if (state.telemetry === prev.telemetry) return
+      const { throttle, brake, clutch, steering, local_accel: accel } = state.telemetry
+      const regenKw = state.electronics.regen
+      if (regenKw > 0 && !regenSeen) { regenSeen = true; setRegenAvailable(true) }
 
-    // G values: map ±MAX_G → 0–1, centre 0G at 0.5
-    const gx = Math.min(Math.max((localAccel.x / MAX_G + 1) / 2, 0), 1)
-    const gz = Math.min(Math.max((localAccel.z / MAX_G + 1) / 2, 0), 1)
-
-    const buf = samplesRef.current
-    buf.push({
-      t:     Date.now(),
-      thr:   throttle,
-      brk:   brake,
-      clt:   clutch,
-      steer: (steering + 1) / 2,
-      gx,
-      gz,
-      regen: Math.min(regenKw / MAX_REGEN, 1),
+      // G values: map ±MAX_G → 0–1, centre 0G at 0.5
+      const buf = samplesRef.current
+      buf.push({
+        t:     Date.now(),
+        thr:   throttle,
+        brk:   brake,
+        clt:   clutch,
+        steer: (steering + 1) / 2,
+        gx:    Math.min(Math.max((accel.x / MAX_G + 1) / 2, 0), 1),
+        gz:    Math.min(Math.max((accel.z / MAX_G + 1) / 2, 0), 1),
+        regen: Math.min(regenKw / MAX_REGEN, 1),
+      })
+      if (buf.length > MAX_SAMPLES) buf.shift()
     })
-    if (buf.length > MAX_SAMPLES) buf.shift()
-  }, [throttle, brake, clutch, steering, localAccel, regenKw])
+  }, [])
 
-  // ── canvas render loop ────────────────────────────────────────────────────
+  // ── drawing ───────────────────────────────────────────────────────────────
+  // The chart scrolls: each frame the picture already there slides left by
+  // whole pixels, and only the right-hand end — from the last sample that was
+  // drawn complete — is drawn again. A full redraw happens only when the size,
+  // the time window or the channels change.
   useEffect(() => {
     const windowMs = SPEED_OPTIONS[speedIdx].seconds * 1000
     const frameInterval = 1000 / inputChartFps
-    let lastDraw = 0
+    const channels = ALL_CHANNELS.filter((ch) => active.has(ch))
+    let lastDraw = -Infinity
+    /** The time at the right edge when the picture was last fully drawn, and
+     *  how many pixels it has scrolled since. */
+    let originMs = 0
+    let scrolledPx = 0
+    let drawnW = 0
+    let drawnH = 0
+    /** The newest sample drawn so far; the line is complete up to it. */
+    let tailT = -Infinity
 
-    function draw(now: number) {
-      if (now - lastDraw < frameInterval) { animRef.current = requestAnimationFrame(draw); return }
-      lastDraw = now
-
-      const canvas = canvasRef.current
-      if (!canvas) { animRef.current = requestAnimationFrame(draw); return }
-      const ctx = canvas.getContext('2d')
-      if (!ctx)   { animRef.current = requestAnimationFrame(draw); return }
-
-      const { w, h } = sizeRef.current
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width  = w
-        canvas.height = h
-      }
-      if (w === 0 || h === 0) { animRef.current = requestAnimationFrame(draw); return }
+    /** Clear [x0, w) and draw the background, grid and channel lines there. */
+    function paint(ctx: CanvasRenderingContext2D, x0: number, w: number, h: number, rightMs: number) {
+      const msPerPx = windowMs / w
+      const xAt = (t: number) => w - (rightMs - t) / msPerPx
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(x0, 0, w - x0, h)
+      ctx.clip()
 
       ctx.fillStyle = '#0a0a0a'
-      ctx.fillRect(0, 0, w, h)
-
+      ctx.fillRect(x0, 0, w - x0, h)
       // horizontal grid lines at 25 / 50 / 75 %
       // For G channels the 50% line = 0G, which serves as a useful zero reference
       ctx.strokeStyle = '#1e1e1e'
       ctx.lineWidth   = 1
+      ctx.beginPath()
       for (const pct of [0.25, 0.5, 0.75]) {
         const y = Math.round(pct * h) + 0.5
-        ctx.beginPath()
-        ctx.moveTo(0, y)
+        ctx.moveTo(x0, y)
         ctx.lineTo(w, y)
-        ctx.stroke()
       }
+      ctx.stroke()
 
-      const ts        = Date.now()
-      const startTime = ts - windowMs
-      const buf       = samplesRef.current
-      const visible   = buf.filter((s) => s.t >= startTime)
-      if (visible.length < 2) { animRef.current = requestAnimationFrame(draw); return }
-
-      const xFor = (t: number) => ((t - startTime) / windowMs) * w
-
-      for (const ch of ALL_CHANNELS) {
-        if (!active.has(ch)) continue
-        const getter = CHANNEL_GETTERS[ch]
-        ctx.beginPath()
-        ctx.strokeStyle = CHANNEL_COLORS[ch]
-        ctx.lineWidth   = 1.5
-        ctx.lineJoin    = 'round'
-        let first = true
-        for (const s of visible) {
-          const x = xFor(s.t)
-          const y = (1 - getter(s)) * h
-          if (first) { ctx.moveTo(x, y); first = false }
-          else        ctx.lineTo(x, y)
+      // From one sample left of the area, so the line runs into it unbroken.
+      const buf = samplesRef.current
+      const fromT = rightMs - (w - x0 + 2) * msPerPx
+      let i = buf.length - 1
+      while (i > 0 && buf[i].t > fromT) i--
+      if (buf.length - i >= 2) {
+        ctx.lineWidth = 1.5
+        ctx.lineJoin  = 'round'
+        for (const ch of channels) {
+          const getter = CHANNEL_GETTERS[ch]
+          ctx.beginPath()
+          ctx.strokeStyle = CHANNEL_COLORS[ch]
+          for (let j = i; j < buf.length; j++) {
+            const x = xAt(buf[j].t)
+            const y = (1 - getter(buf[j])) * h
+            if (j === i) ctx.moveTo(x, y)
+            else         ctx.lineTo(x, y)
+          }
+          ctx.stroke()
         }
-        ctx.stroke()
       }
-
-      animRef.current = requestAnimationFrame(draw)
+      ctx.restore()
+      tailT = buf.length ? buf[buf.length - 1].t : -Infinity
     }
 
-    animRef.current = requestAnimationFrame(draw)
-    return () => cancelAnimationFrame(animRef.current)
+    return onFrame((now) => {
+      if (now - lastDraw < frameInterval - 2) return
+      lastDraw = now
+
+      const canvas = canvasRef.current
+      const ctx = canvas?.getContext('2d')
+      if (!canvas || !ctx) return
+      const { w, h } = sizeRef.current
+      if (w === 0 || h === 0) return
+
+      const ts = Date.now()
+      const msPerPx = windowMs / w
+      if (canvas.width !== w || canvas.height !== h || drawnW !== w || drawnH !== h
+        || (ts - originMs) / msPerPx - scrolledPx >= w) {
+        // First frame, a resize, or so long since the last one that nothing
+        // on screen is still in the window: draw it all.
+        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
+        drawnW = w
+        drawnH = h
+        originMs = ts
+        scrolledPx = 0
+        paint(ctx, 0, w, h, ts)
+        return
+      }
+
+      const dx = Math.floor((ts - originMs) / msPerPx) - scrolledPx
+      const newest = samplesRef.current[samplesRef.current.length - 1]
+      if (dx <= 0 && (!newest || newest.t === tailT)) return   // nothing moved, nothing new
+      scrolledPx += Math.max(dx, 0)
+      const rightMs = originMs + scrolledPx * msPerPx
+      if (dx > 0) ctx.drawImage(canvas, dx, 0, w - dx, h, 0, 0, w - dx, h)
+      // Redraw from where the complete line ends (or the strip just uncovered).
+      const tailX = Number.isFinite(tailT) ? Math.floor(w - (rightMs - tailT) / msPerPx) - 2 : 0
+      paint(ctx, Math.max(0, Math.min(tailX, w - Math.max(dx, 0))), w, h, rightMs)
+    })
   }, [active, speedIdx, inputChartFps])
 
   function toggleChannel(ch: Channel) {

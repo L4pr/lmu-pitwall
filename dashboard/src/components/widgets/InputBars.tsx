@@ -1,6 +1,10 @@
 import { useTelemetryStore } from '../../stores/telemetryStore'
 import { colors, fonts } from '../../styles/theme'
 
+// The bars move by `transform`, not by height/width: the GPU then slides them
+// without the page being laid out and repainted on every display frame, which
+// a 50 ms transition restarted 20 times a second otherwise amounts to.
+
 function VerticalBar({ label, value, color }: { label: string; value: number; color: string }) {
   const pct = Math.max(0, Math.min(1, value))
   return (
@@ -18,13 +22,12 @@ function VerticalBar({ label, value, color }: { label: string; value: number; co
       }}>
         <div style={{
           position: 'absolute',
-          bottom: 0,
-          left: 0,
-          right: 0,
-          height: `${pct * 100}%`,
+          inset: 0,
+          transform: `scaleY(${pct})`,
+          transformOrigin: 'bottom',
           background: color,
           opacity: 0.85,
-          transition: 'height 0.05s linear',
+          transition: 'transform 0.05s linear',
         }} />
       </div>
       <span style={{ fontFamily: fonts.body, fontSize: 15, color: colors.textMuted, letterSpacing: 1 }}>
@@ -39,8 +42,6 @@ export default function InputBars() {
   const brake = useTelemetryStore((s) => s.telemetry.brake)
   const clutch = useTelemetryStore((s) => s.telemetry.clutch)
   const steering = useTelemetryStore((s) => s.telemetry.steering)
-
-  const steerPct = (steering + 1) / 2  // map -1..1 to 0..1
 
   return (
     <div style={{
@@ -69,16 +70,18 @@ export default function InputBars() {
         <div style={{ height: 8, background: '#111', borderRadius: 2, position: 'relative', overflow: 'hidden' }}>
           {/* Center marker */}
           <div style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: 1, background: '#333' }} />
-          {/* Steer indicator */}
+          {/* Steer indicator: grows from the centre, leftwards when negative */}
           <div style={{
             position: 'absolute',
             top: 0,
             bottom: 0,
-            left: steering <= 0 ? `${steerPct * 100}%` : '50%',
-            width: `${Math.abs(steering) * 50}%`,
+            left: '50%',
+            width: '50%',
+            transform: `scaleX(${Math.max(-1, Math.min(1, steering))})`,
+            transformOrigin: 'left',
             background: colors.primary,
             opacity: 0.8,
-            transition: 'left 0.05s linear, width 0.05s linear',
+            transition: 'transform 0.05s linear',
           }} />
         </div>
       </div>

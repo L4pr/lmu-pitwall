@@ -34,18 +34,15 @@ export default function RPMBar() {
         overflow: 'hidden',
         position: 'relative',
       }}>
-        {/* Filled portion */}
+        {/* Filled portion. Scaled rather than resized, so the GPU moves it
+            without a relayout and repaint every display frame. */}
         <div style={{
           position: 'absolute',
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: `${Math.min(rpmPct * 100, 100)}%`,
+          inset: 0,
+          transform: `scaleX(${Math.max(0, Math.min(rpmPct, 1))})`,
+          transformOrigin: 'left',
           background: `linear-gradient(to right, ${colors.success}, ${colors.primary} 65%, ${colors.accent} 85%, ${colors.danger})`,
-          backgroundSize: '100% 100%',
-          backgroundClip: `inset(0 ${(1 - Math.min(rpmPct, 1)) * 100}% 0 0)`,
-          WebkitBackgroundClip: `inset(0 ${(1 - Math.min(rpmPct, 1)) * 100}% 0 0)`,
-          transition: 'width 0.05s linear',
+          transition: 'transform 0.05s linear',
         }} />
         {/* Shift light overlay */}
         {rpmPct > 0.95 && (

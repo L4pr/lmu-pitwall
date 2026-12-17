@@ -100,7 +100,7 @@ export const SETTINGS_DEFAULTS: SettingsState = {
   wsPort: 0,
   primaryColor: '#facc15',
   accentColor: '#f97316',
-  fpsLimit: 0,
+  fpsLimit: 60,
   inputChartFps: 60,
   fullscreen: false,
   viewMode: 'widgets',
@@ -216,6 +216,15 @@ export const useSettingsStore = create<SettingsStore>()(
       toDisplayFuel: (liters) => get().fuelUnit === 'gallons' ? liters * 0.264172 : liters,
       fuelUnitLabel: () => get().fuelUnit === 'gallons' ? 'gal' : 'L',
     }),
-    { name: 'lmu-settings-store' }
+    {
+      name: 'lmu-settings-store',
+      // 1: FPS Limit started working (until then nothing read it). A saved
+      // "Unlocked" was never a real choice, so it becomes 60 once.
+      version: 1,
+      migrate: (saved, version) => {
+        const s = saved as Partial<SettingsState>
+        return (version < 1 && s.fpsLimit === 0 ? { ...s, fpsLimit: 60 } : s) as SettingsStore
+      },
+    }
   )
 )

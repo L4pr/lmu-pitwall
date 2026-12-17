@@ -405,7 +405,9 @@ export default function FuelManager() {
             width: `${Math.min(fuelPct * 100, 100)}%`,
             background: barColor,
             borderRadius: 4,
-            transition: 'width 0.3s, background 0.3s',
+            // No width transition: fuel changes a little on every update, so
+            // it would never stop animating (a relayout every display frame).
+            transition: 'background 0.3s',
           }} />
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
@@ -439,7 +441,7 @@ export default function FuelManager() {
               width: `${Math.min(virtualEnergy * 100, 100)}%`,
               background: veBarColor(virtualEnergy),
               borderRadius: 3,
-              transition: 'width 0.3s, background 0.3s',
+              transition: 'background 0.3s',   // no width transition: see the fuel bar
             }} />
           </div>
           {veConsPerLap !== null && (

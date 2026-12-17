@@ -1,14 +1,21 @@
 /**
  * Track Map — the field's live positions on a track outline recorded from a lap.
  *
- * Two things here are worth knowing before changing anything.
+ * Three things here are worth knowing before changing anything.
  *
  * **Cars do not move by re-rendering.** Position samples arrive in discrete
  * updates; a frame drawn straight from the newest one steps between them, which
  * on screen is a stutter. Instead every update is timestamped into a per-car
- * buffer, and a requestAnimationFrame loop writes an interpolated `transform`
- * onto each marker directly, at the display's refresh rate. React renders the
- * markers; it does not animate them, and it does not re-render when they move.
+ * buffer, and the shared frame loop (`utils/frameLoop`, held to Settings → FPS
+ * Limit) writes an interpolated `transform` onto each marker directly. React
+ * renders the markers; it does not animate them, and it does not re-render when
+ * they move.
+ *
+ * **The cars are not part of the track drawing.** The track is one SVG that is
+ * drawn once; each car is its own small layer on top of it (`will-change:
+ * transform`). Moving a car is then only the GPU sliding a finished picture —
+ * nothing is redrawn. With the cars inside the SVG, every move repainted the
+ * whole track, many times a second: most of what this widget used to cost.
  *
  * **The outline is recorded once and kept.** See `utils/trackOutline.ts`. An
  * outline stored by an older version stays on screen and is quietly replaced by
@@ -28,6 +35,7 @@ import {
   type Bounds, type TrackOutline, type TrackPoint,
 } from '../../utils/trackOutline'
 import { newTrail, pushSample, renderDelay, sampleAt, type Trail } from '../../utils/motionTrail'
+import { onFrame } from '../../utils/frameLoop'
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -54,6 +62,13 @@ const MIN_LAP_POINTS = 50
 const REFIT_MS = 400
 
 const ELEV_STRIP_H = 46
+
+/** A car marker's box, in the map's SVG units (the player's ring is the widest part). */
+const MARKER_BOX = 40
+
+/** Where the map's SVG units land on screen: `screen = offset + svg × scale`
+ *  (the SVG fits its box the way `preserveAspectRatio="xMidYMid meet"` does). */
+interface Fit { scale: number; ox: number; oy: number }
 
 // ---------------------------------------------------------------------------
 // Recording
@@ -176,9 +191,18 @@ export default function TrackMap() {
   const boundsRef = useRef<Bounds>(FALLBACK_BOUNDS)
 
   const trailsRef = useRef(new Map<number, Trail>())
-  const markersRef = useRef(new Map<number, SVGGElement>())
-  const elevMarkerRef = useRef<SVGGElement | null>(null)
+  const markersRef = useRef(new Map<number, HTMLDivElement>())
+  /** The transform last written to each marker, so an unmoved car costs nothing. */
+  const placedRef = useRef(new Map<number, string>())
+  const elevMarkerRef = useRef<HTMLDivElement | null>(null)
+  const elevPlacedRef = useRef('')
   const playerIdRef = useRef(-1)
+
+  // The map's area on screen, measured, so the car layers line up with the SVG.
+  const mapAreaRef = useRef<HTMLDivElement | null>(null)
+  const fitRef = useRef<Fit>({ scale: 0, ox: 0, oy: 0 })
+  /** The scale again, as state: marker sizes follow it (only on a resize). */
+  const [markerScale, setMarkerScale] = useState(0)
 
   /** Returning the previous value tells React there is nothing to re-render,
    *  which matters because the recorder calls this on every sample. */
@@ -358,51 +382,75 @@ export default function TrackMap() {
   }, [])
 
   // --------------------------------------------------------------------------
-  // Move the markers, every frame
+  // Measure the map's area, so the car layers sit exactly over the SVG
   // --------------------------------------------------------------------------
-  const placeMarker = useCallback((node: SVGGElement, id: number, now: number) => {
+  const hasMap = roster.length > 0
+  useEffect(() => {
+    const el = mapAreaRef.current
+    if (!el) return
+    const ro = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect
+      const scale = Math.min(width, height) / SVG_SIZE
+      fitRef.current = { scale, ox: (width - SVG_SIZE * scale) / 2, oy: (height - SVG_SIZE * scale) / 2 }
+      placedRef.current.clear()                  // every car moves on a resize
+      setMarkerScale(Math.round(scale * 1000) / 1000)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [hasMap])
+
+  // --------------------------------------------------------------------------
+  // Move the markers, once per frame (at most FPS Limit times a second)
+  // --------------------------------------------------------------------------
+  const placeMarker = useCallback((node: HTMLDivElement, id: number, now: number) => {
     const trail = trailsRef.current.get(id)
     const p = trail ? sampleAt(trail, now - renderDelay(trail)) : null
-    if (!p) {
-      node.setAttribute('opacity', '0')   // no position yet — not at the origin
-      return
+    const { scale, ox, oy } = fitRef.current
+    // No position yet (or not measured yet): hidden, not at the origin.
+    const [sx, sy] = p && scale > 0 ? worldToSvg(p.x, p.z, boundsRef.current) : [NaN, NaN]
+    const half = (MARKER_BOX / 2) * scale
+    const next = Number.isNaN(sx) ? 'hidden'
+      : `translate3d(${(ox + sx * scale - half).toFixed(1)}px,${(oy + sy * scale - half).toFixed(1)}px,0)`
+    if (placedRef.current.get(id) === next) return
+    placedRef.current.set(id, next)
+    if (next === 'hidden') {
+      node.style.opacity = '0'
+    } else {
+      node.style.transform = next
+      node.style.opacity = '1'
     }
-    const [sx, sy] = worldToSvg(p.x, p.z, boundsRef.current)
-    node.setAttribute('transform', `translate(${sx.toFixed(2)} ${sy.toFixed(2)})`)
-    node.setAttribute('opacity', '1')
   }, [])
 
-  useEffect(() => {
-    let frame = 0
-    const tick = () => {
-      frame = requestAnimationFrame(tick)
-      const now = performance.now()
-      for (const [id, node] of markersRef.current) placeMarker(node, id, now)
+  useEffect(() => onFrame((now) => {
+    for (const [id, node] of markersRef.current) placeMarker(node, id, now)
 
-      const elev = elevMarkerRef.current
-      if (!elev) return
-      const trail = trailsRef.current.get(playerIdRef.current)
-      const p = trail ? sampleAt(trail, now - renderDelay(trail)) : null
-      const len = useTelemetryStore.getState().session.track_length
-      // Lap distance runs negative down the pit lane, where a marker on an axis
-      // of track distance would be meaningless.
-      if (p && len > 0 && p.d >= 0) {
-        elev.setAttribute('transform', `translate(${((p.d / len) * 100).toFixed(3)} 0)`)
-        elev.setAttribute('opacity', '1')
-      } else {
-        elev.setAttribute('opacity', '0')
-      }
+    const elev = elevMarkerRef.current
+    if (!elev) return
+    const trail = trailsRef.current.get(playerIdRef.current)
+    const p = trail ? sampleAt(trail, now - renderDelay(trail)) : null
+    const len = useTelemetryStore.getState().session.track_length
+    // Lap distance runs negative down the pit lane, where a marker on an axis
+    // of track distance would be meaningless. The layer is as wide as the
+    // strip, so a percentage of its own width is a percentage of the lap.
+    const next = p && len > 0 && p.d >= 0 ? `translate3d(${((p.d / len) * 100).toFixed(2)}%,0,0)` : 'hidden'
+    if (next === elevPlacedRef.current) return
+    elevPlacedRef.current = next
+    if (next === 'hidden') {
+      elev.style.opacity = '0'
+    } else {
+      elev.style.transform = next
+      elev.style.opacity = '1'
     }
-    frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
-  }, [placeMarker])
+  }), [placeMarker])
 
-  const attachMarker = useCallback((id: number, node: SVGGElement | null) => {
+  const attachMarker = useCallback((id: number, node: HTMLDivElement | null) => {
     if (node) {
       markersRef.current.set(id, node)
+      placedRef.current.delete(id)
       placeMarker(node, id, performance.now())   // placed before its first paint
     } else {
       markersRef.current.delete(id)
+      placedRef.current.delete(id)
     }
   }, [placeMarker])
 
@@ -468,7 +516,7 @@ export default function TrackMap() {
           Waiting for session…
         </div>
       ) : (
-        <div style={{ flex: 1, position: 'relative', minHeight: 0 }}>
+        <div ref={mapAreaRef} style={{ flex: 1, position: 'relative', minHeight: 0 }}>
           <svg
             viewBox={`0 0 ${SVG_SIZE} ${SVG_SIZE}`}
             style={{ width: '100%', height: '100%' }}
@@ -519,11 +567,24 @@ export default function TrackMap() {
               </g>
             )}
 
-            {/* Cars — placed by the animation loop, not by this render */}
-            {roster.map((v) => {
-              const r = v.isPlayer ? 13 : 10
-              return (
-                <g key={v.id} ref={(node) => attachMarker(v.id, node)} opacity={0}>
+          </svg>
+
+          {/* Cars — each its own layer over the track, placed by the frame
+              loop, not by this render */}
+          {markerScale > 0 && roster.map((v) => {
+            const r = v.isPlayer ? 13 : 10
+            const size = MARKER_BOX * markerScale
+            return (
+              <div
+                key={v.id}
+                ref={(node) => attachMarker(v.id, node)}
+                style={{
+                  position: 'absolute', left: 0, top: 0, width: size, height: size,
+                  opacity: 0, willChange: 'transform', pointerEvents: 'none',
+                  zIndex: v.isPlayer ? 1 : 0,
+                }}
+              >
+                <svg viewBox={`${-MARKER_BOX / 2} ${-MARKER_BOX / 2} ${MARKER_BOX} ${MARKER_BOX}`} width="100%" height="100%" style={{ display: 'block', overflow: 'visible' }}>
                   {v.isPlayer && (
                     <circle r={r + 5} fill="none" stroke={PLAYER_STROKE} strokeWidth={1.5} opacity={0.35} />
                   )}
@@ -545,10 +606,10 @@ export default function TrackMap() {
                   >
                     {v.label}
                   </text>
-                </g>
-              )
-            })}
-          </svg>
+                </svg>
+              </div>
+            )
+          })}
 
           {/* Track data */}
           {rich && (trackLength > 0 || stats) && (
@@ -601,7 +662,7 @@ export default function TrackMap() {
 
       {/* Elevation over one lap, with the player's position on it */}
       {elevation && (
-        <div style={{ flexShrink: 0, marginTop: 4, borderTop: `1px solid ${colors.border}`, paddingTop: 4 }}>
+        <div style={{ flexShrink: 0, marginTop: 4, borderTop: `1px solid ${colors.border}`, paddingTop: 4, position: 'relative' }}>
           <svg
             viewBox={`0 0 100 ${ELEV_STRIP_H}`}
             preserveAspectRatio="none"
@@ -616,11 +677,14 @@ export default function TrackMap() {
                   stroke={colors.border} strokeWidth={1} vectorEffect="non-scaling-stroke" />
               ) : null,
             )}
-            <g ref={elevMarkerRef} opacity={0}>
-              <line x1={0} y1={0} x2={0} y2={ELEV_STRIP_H}
-                stroke={PLAYER_STROKE} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-            </g>
           </svg>
+          {/* The player's place on the lap: a layer of its own, like the cars */}
+          <div ref={elevMarkerRef} style={{
+            position: 'absolute', left: 0, right: 0, top: 4, height: ELEV_STRIP_H,
+            opacity: 0, willChange: 'transform', pointerEvents: 'none',
+          }}>
+            <div style={{ position: 'absolute', left: -0.75, top: 0, bottom: 0, width: 1.5, background: PLAYER_STROKE }} />
+          </div>
         </div>
       )}
     </div>
