@@ -22,6 +22,7 @@ mod race_engineer;
 mod rest_api;
 mod shared_memory;
 mod spotify;
+mod tray;
 mod websocket;
 
 use std::sync::Arc;
@@ -30,7 +31,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use clap::Parser;
-use tokio::sync::{RwLock, watch};
+use tokio::sync::RwLock;
 use tokio::time::MissedTickBehavior;
 use tracing::{debug, info, warn};
 
@@ -1337,9 +1338,11 @@ async fn main() -> Result<()> {
 
     // Single-instance guard: if the port already responds, check whether it is
     // the same version or an older one.
-    //  • Same/newer version already running → exit silently (no duplicate tab).
+    //  • Same/newer version already running (it stays in the tray) → open the
+    //    dashboard it serves, and leave it at that.
     //  • Older version running → signal it to shut down, wait for the port to
     //    free up, then fall through to start the new server normally.
+    let dashboard_url = format!("http://localhost:{}", port);
     let addr: std::net::SocketAddr = format!("127.0.0.1:{}", port).parse()?;
     if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok() {
         let version_url = format!("http://127.0.0.1:{}/api/version", port);
@@ -1371,7 +1374,10 @@ async fn main() -> Result<()> {
             }
             // Fall through: start the server normally and open the browser below.
         } else {
-            // Same or newer version already running — exit silently.
+            // Something else may hold the port; only a bridge tells its version.
+            if running_version.is_some() && !config.no_browser {
+                tray::open_dashboard(&dashboard_url);
+            }
             return Ok(());
         }
     }
@@ -1480,16 +1486,14 @@ async fn main() -> Result<()> {
 
     // Optionally open the browser after a short delay to let the server bind.
     if !config.no_browser {
-        let url = format!("http://localhost:{}", port);
+        let url = dashboard_url.clone();
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            if let Err(e) = open::that(&url) {
-                warn!("Could not open browser ({}): {}", url, e);
-            } else {
-                info!("Opened browser at {}", url);
-            }
+            tray::open_dashboard(&url);
         });
     }
+
+    tray::start(dashboard_url);
 
     // GitHub update check — runs once in background, broadcasts VersionInfo.
     {
@@ -1530,30 +1534,16 @@ async fn main() -> Result<()> {
         });
     }
 
-    // Auto-shutdown when the browser window is closed.
-    //
-    // Waits for the first client to connect, then watches the client count.
-    // When the count drops to 0 (last tab closed), a 45-second grace period
-    // starts so that a normal page refresh doesn't trigger a shutdown.
-    // If no client reconnects within that window, the process exits.
-    {
-        let count_rx = ws.client_count_rx();
-        tokio::spawn(async move {
-            auto_shutdown(count_rx).await;
-            info!("Auto-shutdown: browser closed — goodbye.");
-            std::process::exit(0);
-        });
-    }
-
-    // Graceful shutdown: wait for Ctrl+C (auto-shutdown uses process::exit).
+    // Keep running until told to stop: Quit in the tray, or Ctrl+C. Not when the
+    // last screen disconnects — a tablet that was asleep must find the bridge
+    // still there.
     tokio::signal::ctrl_c().await?;
     info!("Shutting down LMU Bridge — goodbye.");
-
-    Ok(())
+    tray::exit();
 }
 
 // ---------------------------------------------------------------------------
-// Auto-shutdown: exit when all browser tabs have been closed
+// Startup helpers
 // ---------------------------------------------------------------------------
 
 fn cleanup_old_logs(log_dir: &std::path::Path, keep_days: u64) {
@@ -1614,57 +1604,6 @@ fn version_older(a: &str, b: &str) -> bool {
         (major, minor, patch)
     }
     parse(a) < parse(b)
-}
-
-/// Grace period after the last client disconnects before the process exits.
-/// Long enough to survive a normal browser refresh (typically < 3 s).
-const AUTO_SHUTDOWN_GRACE_SECS: u64 = 45;
-
-async fn auto_shutdown(mut count_rx: watch::Receiver<usize>) {
-    // Phase 1: wait until at least one client has ever connected.
-    // Without this, the process would exit immediately on startup (count = 0).
-    loop {
-        if *count_rx.borrow() > 0 {
-            break;
-        }
-        if count_rx.changed().await.is_err() {
-            return; // channel closed → server shutting down anyway
-        }
-    }
-
-    // Phase 2: watch for the last client to disconnect, then start the timer.
-    loop {
-        // Wait for count to reach zero.
-        loop {
-            if count_rx.changed().await.is_err() {
-                return;
-            }
-            if *count_rx.borrow() == 0 {
-                break;
-            }
-        }
-
-        // Count is 0. Start grace-period timer; cancel if a new client arrives.
-        let grace = tokio::time::sleep(Duration::from_secs(AUTO_SHUTDOWN_GRACE_SECS));
-        tokio::pin!(grace);
-
-        loop {
-            tokio::select! {
-                _ = &mut grace => {
-                    // Grace period expired with no reconnect → shut down.
-                    return;
-                }
-                result = count_rx.changed() => {
-                    if result.is_err() { return; }
-                    if *count_rx.borrow() > 0 {
-                        // A new client connected — cancel the timer.
-                        break;
-                    }
-                    // Still 0 (spurious wake) — keep waiting.
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

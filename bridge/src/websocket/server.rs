@@ -43,8 +43,6 @@ pub struct WebSocketServer {
     audio_tx: broadcast::Sender<Arc<ServerMessage>>,
     /// Live count of connected WebSocket clients.
     client_count: Arc<AtomicUsize>,
-    /// Watch channel — subscribers receive the new count on every change.
-    count_tx: watch::Sender<usize>,
     /// Latest AllDriversUpdate — sent immediately to newly connecting clients.
     all_drivers_rx: watch::Receiver<Option<ServerMessage>>,
     /// Latest VersionInfo — sent immediately to newly connecting clients.
@@ -64,13 +62,11 @@ impl WebSocketServer {
     ) -> Self {
         let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
         let (audio_tx, _) = broadcast::channel(BROADCAST_CAPACITY);
-        let (count_tx, _) = watch::channel(0usize);
         WebSocketServer {
             port,
             tx,
             audio_tx,
             client_count: Arc::new(AtomicUsize::new(0)),
-            count_tx,
             all_drivers_rx,
             version_info_rx,
             connection_status_rx,
@@ -80,11 +76,6 @@ impl WebSocketServer {
 
     pub fn port(&self) -> u16 {
         self.port
-    }
-
-    /// Subscribe to client-count changes.
-    pub fn client_count_rx(&self) -> watch::Receiver<usize> {
-        self.count_tx.subscribe()
     }
 
     /// Returns a cloned sender for broadcasting from another task.
@@ -112,8 +103,7 @@ impl WebSocketServer {
         let rx = self.tx.subscribe();
         let audio_rx = self.audio_tx.subscribe();
 
-        let count = self.client_count.fetch_add(1, Ordering::Relaxed) + 1;
-        let _ = self.count_tx.send(count);
+        self.client_count.fetch_add(1, Ordering::Relaxed);
 
         tokio::spawn(handle_client(
             stream,
@@ -121,7 +111,6 @@ impl WebSocketServer {
             rx,
             audio_rx,
             self.client_count.clone(),
-            self.count_tx.clone(),
             self.all_drivers_rx.clone(),
             self.version_info_rx.clone(),
             self.connection_status_rx.clone(),
@@ -142,7 +131,6 @@ async fn handle_client(
     mut rx: broadcast::Receiver<Arc<ServerMessage>>,
     mut audio_rx: broadcast::Receiver<Arc<ServerMessage>>,
     client_count: Arc<AtomicUsize>,
-    count_tx: watch::Sender<usize>,
     all_drivers_rx: watch::Receiver<Option<ServerMessage>>,
     version_info_rx: watch::Receiver<Option<ServerMessage>>,
     connection_status_rx: watch::Receiver<Option<ServerMessage>>,
@@ -371,7 +359,6 @@ async fn handle_client(
 
     let prev = client_count.fetch_sub(1, Ordering::Relaxed);
     let new_count = prev.saturating_sub(1);
-    let _ = count_tx.send(new_count);
     info!("Client {} disconnected ({} remaining)", peer, new_count);
 }
 

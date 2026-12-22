@@ -31,12 +31,15 @@ function payload<T>(msg: unknown): T {
 const BASE_DELAY_MS = 1000
 const MAX_DELAY_MS = 30_000
 const JITTER_MS = 500
+/** After waking up, an open connection that stays silent this long is dead. */
+const WAKE_SILENCE_MS = 2000
 
 export function useWebSocket() {
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectAttemptRef = useRef(0)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mountedRef = useRef(true)
+  const lastMessageRef = useRef(0)
 
   const setConnection = useTelemetryStore((s) => s.setConnection)
   const applyMessage = useTelemetryStore((s) => s.applyMessage)
@@ -61,6 +64,7 @@ export function useWebSocket() {
     }
 
     ws.onmessage = (event) => {
+      lastMessageRef.current = Date.now()
       if (!mountedRef.current) return
       try {
         let msg: ServerMessage
@@ -141,4 +145,44 @@ export function useWebSocket() {
       }
     }
   }, [connect])
+
+  // A tablet that was asleep: connect the moment its screen comes back on,
+  // instead of sitting out the wait between two tries (up to 30 s).
+  useEffect(() => {
+    let check: ReturnType<typeof setTimeout> | undefined
+
+    function reconnectNow() {
+      if (timerRef.current) clearTimeout(timerRef.current)
+      if (wsRef.current) {
+        wsRef.current.onclose = null  // it is being replaced: no retry of its own
+        wsRef.current.onmessage = null
+        wsRef.current.close()
+      }
+      reconnectAttemptRef.current = 0
+      setConnection('reconnecting')
+      connect()
+    }
+
+    function onWake() {
+      if (document.visibilityState !== 'visible') return
+      clearTimeout(check)
+      if (wsRef.current?.readyState !== WebSocket.OPEN) {
+        reconnectNow()
+        return
+      }
+      // The connection may have died in its sleep without the browser noticing.
+      const wokeAt = Date.now()
+      check = setTimeout(() => {
+        if (lastMessageRef.current < wokeAt) reconnectNow()
+      }, WAKE_SILENCE_MS)
+    }
+
+    document.addEventListener('visibilitychange', onWake)
+    window.addEventListener('online', onWake)
+    return () => {
+      clearTimeout(check)
+      document.removeEventListener('visibilitychange', onWake)
+      window.removeEventListener('online', onWake)
+    }
+  }, [connect, setConnection])
 }

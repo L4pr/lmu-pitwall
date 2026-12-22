@@ -1,6 +1,6 @@
 [package]
 name = "lmu-pitwall"
-version = "1.2.6"
+version = "1.2.7"
 edition = "2021"
 description = "Real-time sim racing dashboard for Le Mans Ultimate"
 authors = ["Swizzjack"]
@@ -38,15 +38,21 @@ rand = "0.8"
 tempfile = "3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-# Per-app volume (the Windows volume mixer) and default sound devices for the Discord screen.
+# Per-app volume (the Windows volume mixer) and default sound devices for the Discord screen;
+# the tray icon (UI_Shell, UI_WindowsAndMessaging and what those need).
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
     "Win32_System_Threading",
     "Win32_System_Variant",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
     "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 windows-sys = { version = "0.59", features = [
     "Win32_System_Memory",

@@ -156,7 +156,7 @@ async fn handle_http(mut stream: TcpStream, port: u16) -> Result<()> {
         ];
         send_response(&mut stream, 200, "application/json", b"{\"ok\":true}", &cors).await?;
         // Response is written — exit cleanly so the new instance can take over the port.
-        std::process::exit(0);
+        crate::tray::exit();
     }
 
     if path == "/api/set-port" && method == "POST" {
@@ -201,7 +201,7 @@ async fn handle_http(mut stream: TcpStream, port: u16) -> Result<()> {
                     }
                     let _ = cmd.spawn();
                 }
-                std::process::exit(0);
+                crate::tray::exit();
             }
             _ => {
                 send_response(&mut stream, 400, "application/json",
